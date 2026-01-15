@@ -4,132 +4,10 @@ import { RentalVehicle, RentalBooking, Vehicle, Customer, BusinessEntity, Job, R
 import { CarFront, PlusCircle, ChevronLeft, ChevronRight, Edit, FileText, Trash2, Save, X, Car, Fuel, Milestone, FilePenLine, Calendar, Clock } from 'lucide-react';
 import { formatDate, dateStringToDate, addDays, daysBetween, getRelativeDate } from '../core/utils/dateUtils';
 import { formatCurrency } from '../utils/formatUtils';
-import { generateRentalBookingId } from '../utils/numberGenerators';
-import SearchableSelect from '../components/SearchableSelect';
 import { getCustomerDisplayName } from '../core/utils/customerUtils';
 import FormModal from '../components/FormModal';
 import VehicleDamageReport from '../components/VehicleDamageReport';
 import AsyncImage from '../components/AsyncImage';
-
-
-export const RentalCheckInCheckOutModal: React.FC<{
-    isOpen: boolean;
-    onClose: () => void;
-    onSave: (updatedBooking: RentalBooking) => void;
-    booking: RentalBooking;
-    mode: 'checkOut' | 'checkIn';
-    rentalVehicle: RentalVehicle;
-    vehicle: Vehicle;
-}> = ({ isOpen, onClose, onSave, booking, mode, rentalVehicle, vehicle }) => {
-    const [mileage, setMileage] = useState('');
-    const [fuelLevel, setFuelLevel] = useState(50);
-    const [conditionNotes, setConditionNotes] = useState('');
-    const [damagePoints, setDamagePoints] = useState<DamagePoint[]>([]);
-    const [additionalCharges, setAdditionalCharges] = useState<{ id: string; description: string; amount: number; }[]>([]);
-
-    useEffect(() => {
-        if (isOpen) {
-            const details = mode === 'checkOut' ? booking.checkOutDetails : booking.checkInDetails;
-            setMileage(details?.mileage?.toString() || '');
-            setFuelLevel(details?.fuelLevel || 50);
-            setConditionNotes(details?.conditionNotes || '');
-            setDamagePoints(details?.damagePoints || (mode === 'checkIn' ? (booking.checkInDetails?.damagePoints || []) : booking.checkOutDetails?.damagePoints || []));
-            setAdditionalCharges(booking.additionalCharges || []);
-        }
-    }, [isOpen, booking, mode]);
-
-    const handleSave = () => {
-        const updatedDetails = {
-            mileage: parseInt(mileage, 10),
-            fuelLevel,
-            conditionNotes,
-            timestamp: new Date().toISOString(),
-            damagePoints
-        };
-
-        const updatedBooking = { ...booking };
-        if (mode === 'checkOut') {
-            updatedBooking.checkOutDetails = updatedDetails;
-            updatedBooking.status = 'Active';
-        } else {
-            updatedBooking.checkInDetails = updatedDetails;
-            updatedBooking.status = 'Completed';
-            updatedBooking.additionalCharges = additionalCharges;
-        }
-        onSave(updatedBooking);
-    };
-
-    const handleAddCharge = () => setAdditionalCharges(prev => [...prev, { id: crypto.randomUUID(), description: '', amount: 0 }]);
-    const handleChargeChange = (id: string, field: 'description' | 'amount', value: string | number) => setAdditionalCharges(prev => prev.map(c => c.id === id ? { ...c, [field]: value } : c));
-    const handleRemoveCharge = (id: string) => setAdditionalCharges(prev => prev.filter(c => c.id !== id));
-
-    const diagramImageId = useMemo(() => {
-        if (Array.isArray(vehicle.images)) {
-            const primaryVehicleImage = vehicle.images.find(img => img.isPrimaryDiagram);
-            if (primaryVehicleImage) {
-                return primaryVehicleImage.id;
-            }
-        }
-        return rentalVehicle.damageCheckImageId || null;
-    }, [vehicle, rentalVehicle]);
-
-    return (
-        <FormModal isOpen={isOpen} onClose={onClose} onSave={handleSave} title={`${mode === 'checkOut' ? 'Check Out' : 'Check In'} Vehicle: ${vehicle.registration}`} maxWidth="max-w-4xl">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-4">
-                    <div>
-                        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-1"><Milestone /> Mileage</label>
-                        <input type="number" value={mileage} onChange={e => setMileage(e.target.value)} className="w-full p-2 border rounded" placeholder="Enter current mileage" />
-                    </div>
-                     <div>
-                        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-1"><Fuel /> Fuel Level: {fuelLevel}%</label>
-                        <input type="range" min="0" max="100" step="5" value={fuelLevel} onChange={e => setFuelLevel(parseInt(e.target.value))} className="w-full" />
-                    </div>
-                     <div>
-                        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-1"><FilePenLine /> Condition Notes</label>
-                        <textarea value={conditionNotes} onChange={e => setConditionNotes(e.target.value)} rows={3} className="w-full p-2 border rounded" placeholder="e.g., small scratch on driver door" />
-                    </div>
-                     {mode === 'checkIn' && (
-                        <div>
-                            <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-1">Additional Charges</label>
-                            <div className="space-y-2 max-h-32 overflow-y-auto pr-1">
-                                {additionalCharges.map(charge => (
-                                    <div key={charge.id} className="flex items-center gap-2">
-                                        <input type="text" value={charge.description} onChange={e => handleChargeChange(charge.id, 'description', e.target.value)} className="flex-grow p-1 border rounded text-sm" placeholder="Charge description" />
-                                        <input type="number" value={charge.amount} onChange={e => handleChargeChange(charge.id, 'amount', parseFloat(e.target.value))} className="w-24 p-1 border rounded text-sm" placeholder="Amount" />
-                                        <button onClick={() => handleRemoveCharge(charge.id)}><Trash2 size={16} className="text-red-500" /></button>
-                                    </div>
-                                ))}
-                            </div>
-                            <button onClick={handleAddCharge} className="text-xs text-indigo-600 font-semibold mt-2">+ Add Charge</button>
-                        </div>
-                    )}
-                </div>
-                <div>
-                    <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-1"><Car /> Damage Report</label>
-                    <p className="text-xs text-gray-500 mb-2">
-                        {mode === 'checkOut' 
-                            ? 'Click on the diagram to mark any existing damage.' 
-                            : 'Check-out damage is marked in blue. Click to add new damage points in red.'
-                        }
-                    </p>
-                    <VehicleDamageReport
-                        activePoints={damagePoints}
-                        onUpdate={setDamagePoints}
-                        isReadOnly={false}
-                        vehicleModel={vehicle.model}
-                        imageId={diagramImageId}
-                        activeColorClass={`bg-[${rentalVehicle.damageMarkerColors[mode]}]`}
-                        referencePoints={mode === 'checkIn' && booking.checkOutDetails ? {
-                            points: booking.checkOutDetails.damagePoints,
-                            colorClass: `bg-[${rentalVehicle.damageMarkerColors.checkOut}]`
-                        } : undefined}
-                    />
-                </div>
-            </div>
-        </FormModal>
-    );
-};
 
 const getStartOfWeek = (date: Date): Date => {
     const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
@@ -320,7 +198,7 @@ interface RentalsViewProps {
 
 const RentalsView: React.FC<RentalsViewProps> = ({ entity, onOpenRentalBooking }) => {
     const { rentalVehicles, rentalBookings, vehicles, customers } = useData();
-    const [viewMode, setViewMode] = useState<'timeline' | 'monthly'>('timeline');
+    const [viewMode, setViewMode] = useState<'timeline' | 'monthly'>('monthly');
     
     const [weekStart, setWeekStart] = useState(() => getStartOfWeek(new Date()));
     const [currentMonth, setCurrentMonth] = useState(() => new Date());
@@ -357,7 +235,7 @@ const RentalsView: React.FC<RentalsViewProps> = ({ entity, onOpenRentalBooking }
         <div className="w-full h-full flex flex-col p-6">
             <header className="flex justify-between items-center mb-4 flex-shrink-0">
                 <div className="flex items-center gap-4">
-                    <h2 className="text-2xl font-bold text-gray-800">Courtesy Car & Rental Management</h2>
+                    <h2 className="text-2xl font-bold text-gray-800">Courtesy Car Management</h2>
                     <div className="flex items-center gap-1 bg-gray-200 rounded-lg p-1">
                         <button onClick={handlePrev} className="p-2 rounded-md hover:bg-gray-300"><ChevronLeft /></button>
                         <button onClick={handleToday} className="p-2 rounded-md hover:bg-gray-300 text-sm font-semibold">Today</button>
@@ -384,6 +262,6 @@ const RentalsView: React.FC<RentalsViewProps> = ({ entity, onOpenRentalBooking }
                 )}
             </main>
         </div>
-    )
+    );
 };
 export default RentalsView;
