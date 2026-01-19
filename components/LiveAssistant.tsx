@@ -1,6 +1,7 @@
+
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Send, Loader2, Bot } from 'lucide-react';
-import { GoogleGenAI } from "@google/genai";
+import { createAssistantChat } from '../core/services/geminiService';
 import { Estimate } from '../types';
 
 interface Message {
@@ -22,6 +23,7 @@ const LiveAssistant: React.FC<LiveAssistantProps> = ({ isOpen, onClose, jobId })
     const [textInput, setTextInput] = useState('');
     const [isLoading, setIsLoading] = useState(false);
     const messagesEndRef = useRef<HTMLDivElement>(null);
+    const [chat, setChat] = useState<any>(null); // State to hold the chat session
 
     const scrollToBottom = () => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -31,59 +33,40 @@ const LiveAssistant: React.FC<LiveAssistantProps> = ({ isOpen, onClose, jobId })
         scrollToBottom();
     }, [messages]);
 
-    const getEnvVar = (key: string): string | undefined => {
-        try {
-            // @ts-ignore
-            return (typeof process !== 'undefined' && process.env) ? process.env[key] : undefined;
-        } catch (e) {
-            return undefined;
+    // Initialize chat session when the assistant is opened
+    useEffect(() => {
+        if (isOpen) {
+            try {
+                const chatSession = createAssistantChat();
+                setChat(chatSession);
+                setMessages([]); // Clear previous messages
+            } catch (error: any) {
+                console.error("Failed to create assistant chat:", error);
+                setMessages([{ id: 'error-init', role: 'model', text: `Error: Could not start the AI assistant. ${error.message}` }]);
+            }
         }
-    };
+    }, [isOpen]);
 
     const handleSendText = async () => {
-        if (!textInput.trim()) return;
+        if (!textInput.trim() || !chat) return;
         const currentText = textInput;
         setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'user', text: currentText }]);
         setTextInput('');
         setIsLoading(true);
 
-        const apiKey = getEnvVar('API_KEY');
-        if (!apiKey) {
-             setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'model', text: "System Error: API Key missing." }]);
-             setIsLoading(false);
-             return;
-        }
-
         try {
-            const ai = new GoogleGenAI({ apiKey });
+            // Add job context to the prompt if available
+            const jobContext = jobId ? `\n(For context, I am working on job ID: ${jobId})` : '';
+            const result = await chat.sendMessage(currentText + jobContext);
+            const response = await result.response;
+            const text = response.text();
             
-            // Build context from recent messages to maintain flow
-            const recentHistory = messages.slice(-10).map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`).join('\n');
-            const jobContext = jobId ? `Current Job Context: ${jobId}` : '';
-            
-            const prompt = `You are an expert automotive technician assistant at Brookspeed.
-            
-            ${jobContext}
-
-            Conversation Context:
-            ${recentHistory}
-            
-            User: ${currentText}
-            
-            Please provide a helpful, professional, and concise response.`;
-
-            const response = await ai.models.generateContent({
-                model: 'gemini-3-flash-preview',
-                contents: prompt,
-            });
-
-            const text = response.text;
             if (text) {
                  setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'model', text: text }]);
             }
-        } catch (error) {
-            console.error(error);
-            setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'model', text: "Sorry, I couldn't process that request." }]);
+        } catch (error: any) {
+            console.error("Gemini chat error:", error);
+            setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'model', text: `Sorry, an error occurred: ${error.message}` }]);
         } finally {
             setIsLoading(false);
         }

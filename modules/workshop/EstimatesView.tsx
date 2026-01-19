@@ -2,13 +2,14 @@
 import React, { useState, useMemo } from 'react';
 import { useData } from '../../core/state/DataContext';
 import { useApp } from '../../core/state/AppContext';
-import { Estimate, EstimateLineItem, Vehicle } from '../../types';
+import { Estimate, EstimateLineItem, Vehicle, ServicePackage } from '../../types';
 import { Plus, Eye, Edit, Trash2, Search, PlusCircle, Wand2, ChevronDown, ChevronUp, Loader2, Printer } from 'lucide-react';
 import { formatCurrency } from '../../utils/formatUtils';
 import { generateServicePackageName } from '../../core/services/geminiService';
 import { getRelativeDate } from '../../core/utils/dateUtils';
 import PrintableEstimateList from '../../components/PrintableEstimateList';
 import { usePrint } from '../../core/hooks/usePrint';
+import SaveServicePackageModal from '../../components/SaveServicePackageModal';
 
 const StatusFilter = ({ statuses, selectedStatuses, onToggle }: { statuses: readonly Estimate['status'][]; selectedStatuses: Estimate['status'][]; onToggle: (status: Estimate['status']) => void; }) => (
     <div className="flex flex-wrap gap-2 items-center">
@@ -21,8 +22,7 @@ const StatusFilter = ({ statuses, selectedStatuses, onToggle }: { statuses: read
                     selectedStatuses.includes(status)
                         ? 'bg-indigo-600 text-white shadow'
                         : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                }`}
-            >
+                }`}>
                 {status}
             </button>
         ))}
@@ -37,7 +37,11 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
     const [filter, setFilter] = useState('');
     const [statusFilter, setStatusFilter] = useState<Estimate['status'][]>([]);
     const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-    const [isCreatingPackage, setIsCreatingPackage] = useState(false);
+    const [isAILoading, setIsAILoading] = useState(false);
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [packageToSave, setPackageToSave] = useState<Partial<ServicePackage> | null>(null);
+    const [activeEstimate, setActiveEstimate] = useState<Estimate | null>(null);
+
 
     const customerMap = useMemo(() => new Map(customers.map(c => [c.id, `${String(c.forename)} ${String(c.surname)}`])), [customers]);
     const vehicleMap = useMemo(() => new Map(vehicles.map(v => [v.id, v])), [vehicles]);
@@ -90,38 +94,58 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
         setStatusFilter(prev => prev.includes(status) ? prev.filter(s => s !== status) : [...prev, status]);
     };
 
-    const handleCreatePackage = async (estimate: Estimate) => {
+    const handleInitiateCreatePackage = async (estimate: Estimate) => {
         const vehicle = vehicleMap.get(estimate.vehicleId);
         if (!vehicle) {
             alert("Cannot create a package without an associated vehicle.");
             return;
         }
 
-        setIsCreatingPackage(true);
+        setIsAILoading(true);
+        setActiveEstimate(estimate);
+
         try {
+            // The 'parts' argument was removed from the service, so we remove it here.
             const { name, description } = await generateServicePackageName(estimate.lineItems, vehicle.make, vehicle.model);
             const totalNet = (estimate.lineItems || []).filter(item => !item.isPackageComponent).reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
 
-            const newPackage: any = {
-                id: `pkg_${Date.now()}`,
-                entityId: estimate.entityId,
+            setPackageToSave({
                 name,
                 description,
-                totalPrice: totalNet, // Using net price for simplicity
+                totalPrice: totalNet,
                 costItems: estimate.lineItems.map(li => ({...li, id: crypto.randomUUID()})),
                 applicableMake: vehicle.make,
                 applicableModel: vehicle.model,
-            };
+                entityId: estimate.entityId,
+            });
             
-            setServicePackages(prev => [...prev, newPackage]);
-            alert(`Service Package "${name}" created successfully!`);
+            setIsModalOpen(true);
 
         } catch (error: any) {
-            alert(`AI failed to create package: ${error.message}`);
+            alert(`AI failed to create package details: ${error.message}`);
         } finally {
-            setIsCreatingPackage(false);
+            setIsAILoading(false);
         }
     };
+
+    const handleConfirmSavePackage = (name: string, description: string) => {
+        if (!packageToSave || !activeEstimate) return;
+
+        const finalPackage: ServicePackage = {
+            ...packageToSave,
+            id: `pkg_${Date.now()}`,
+            name: name,
+            description: description,
+        } as ServicePackage;
+        
+        setServicePackages(prev => [...prev, finalPackage]);
+        alert(`Service Package "${name}" created successfully!`);
+        
+        setIsModalOpen(false);
+        setPackageToSave(null);
+        setActiveEstimate(null);
+    };
+
 
     const handlePrintList = () => {
         print(
@@ -137,6 +161,15 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
     
     return (
         <div className="w-full h-full flex flex-col p-4 sm:p-6 bg-gray-50">
+            <SaveServicePackageModal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                onSave={handleConfirmSavePackage}
+                initialName={packageToSave?.name}
+                initialDescription={packageToSave?.description}
+                isLoading={false} // This can be wired up if saving is async
+            />
+
             <header className="flex justify-between items-center mb-4 flex-shrink-0">
                 <h2 className="text-2xl font-bold text-gray-800">Estimates (Last 30 Days)</h2>
                 <div className="flex items-center gap-2">
@@ -220,12 +253,12 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
                                                         <p>Created by: {userMap.get(estimate.createdByUserId || '') || 'N/A'}</p>
                                                         <p>Expires: {estimate.expiryDate}</p>
                                                          <button 
-                                                            onClick={() => handleCreatePackage(estimate)}
-                                                            disabled={isCreatingPackage}
+                                                            onClick={() => handleInitiateCreatePackage(estimate)}
+                                                            disabled={isAILoading && activeEstimate?.id === estimate.id}
                                                             className="mt-2 w-full flex items-center justify-center gap-2 py-1.5 px-2 bg-teal-600 text-white font-semibold rounded-lg hover:bg-teal-700 disabled:opacity-50"
                                                         >
-                                                            {isCreatingPackage ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
-                                                            {isCreatingPackage ? 'Creating...' : 'Create Service Package'}
+                                                            {isAILoading && activeEstimate?.id === estimate.id ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
+                                                            {isAILoading && activeEstimate?.id === estimate.id ? 'Analyzing...' : 'Save as Package'}
                                                         </button>
                                                     </div>
                                                 </div>

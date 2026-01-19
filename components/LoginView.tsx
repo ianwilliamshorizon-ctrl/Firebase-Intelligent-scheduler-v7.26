@@ -28,6 +28,9 @@ const LoginView: React.FC<LoginViewProps> = ({ users, onLogin }) => {
         <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-900 to-slate-800 p-4">
             <div className="max-w-md w-full bg-white rounded-2xl shadow-2xl overflow-hidden animate-fade-in-up">
                 <div className="bg-indigo-600 p-10 text-center relative overflow-hidden">
+                    <div className="absolute top-2 right-2 bg-white/20 text-white text-xs font-bold py-1 px-3 rounded-full backdrop-blur-md">
+                        {import.meta.env.MODE.toUpperCase()}
+                    </div>
                     <div className="absolute top-0 left-0 w-full h-full bg-white/10 opacity-20 transform -skew-y-6 origin-top-left scale-150"></div>
                     <div className="relative z-10">
                         <div className="mx-auto bg-white/20 w-20 h-20 rounded-full flex items-center justify-center mb-4 backdrop-blur-md shadow-lg">
