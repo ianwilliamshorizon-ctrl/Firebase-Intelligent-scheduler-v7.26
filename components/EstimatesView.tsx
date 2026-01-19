@@ -98,22 +98,23 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
 
         setIsCreatingPackage(true);
         try {
-            const { name, description } = await generateServicePackageName(estimate.lineItems, vehicle.make, vehicle.model);
+            const { packageName } = await generateServicePackageName(estimate.lineItems, vehicle.make, vehicle.model);
+            const description = (estimate.lineItems || []).map(i => i.description).join(', ');
             const totalNet = (estimate.lineItems || []).filter(item => !item.isPackageComponent).reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
 
             const newPackage: any = {
                 id: `pkg_${Date.now()}`,
                 entityId: estimate.entityId,
-                name,
+                name: packageName,
                 description,
                 totalPrice: totalNet, // Using net price for simplicity
-                costItems: estimate.lineItems.map(li => ({...li, id: crypto.randomUUID()})),
+                items: estimate.lineItems.map(li => ({...li, id: crypto.randomUUID()})),
                 applicableMake: vehicle.make,
                 applicableModel: vehicle.model,
             };
             
             setServicePackages(prev => [...prev, newPackage]);
-            alert(`Service Package "${name}" created successfully!`);
+            alert(`Service Package "${packageName}" created successfully!`);
 
         } catch (error: any) {
             alert(`AI failed to create package: ${error.message}`);

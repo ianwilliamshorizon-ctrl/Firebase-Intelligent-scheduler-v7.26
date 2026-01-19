@@ -101,19 +101,24 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
             return;
         }
 
+        if (!vehicle.make || !vehicle.model) {
+            alert("Vehicle Make and Model are required to use the Smart Package creation. Please update the vehicle details first.");
+            return; 
+        }
+
         setIsAILoading(true);
         setActiveEstimate(estimate);
 
         try {
-            // The 'parts' argument was removed from the service, so we remove it here.
-            const { name, description } = await generateServicePackageName(estimate.lineItems, vehicle.make, vehicle.model);
+            const { packageName } = await generateServicePackageName(estimate.lineItems, vehicle.make, vehicle.model);
+            const description = (estimate.lineItems || []).map(i => i.description).join(', ');
             const totalNet = (estimate.lineItems || []).filter(item => !item.isPackageComponent).reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
 
             setPackageToSave({
-                name,
-                description,
+                name: `${vehicle.make} ${packageName}`,
+                description: description,
                 totalPrice: totalNet,
-                costItems: estimate.lineItems.map(li => ({...li, id: crypto.randomUUID()})),
+                items: (estimate.lineItems || []).map(li => ({...li, id: crypto.randomUUID()})),
                 applicableMake: vehicle.make,
                 applicableModel: vehicle.model,
                 entityId: estimate.entityId,
@@ -167,7 +172,7 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
                 onSave={handleConfirmSavePackage}
                 initialName={packageToSave?.name}
                 initialDescription={packageToSave?.description}
-                isLoading={false} // This can be wired up if saving is async
+                isLoading={false}
             />
 
             <header className="flex justify-between items-center mb-4 flex-shrink-0">
@@ -224,9 +229,9 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
                                         <td className="p-3">
                                             <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
                                                 estimate.status === 'Approved' ? 'bg-green-100 text-green-800' : 
-                                                estimate.status === 'Declined' ? 'bg-red-100 text-red-800' :
-                                                estimate.status === 'Converted to Job' ? 'bg-purple-100 text-purple-800' :
-                                                estimate.status === 'Closed' ? 'bg-gray-300 text-gray-800' :
+                                                estimate.status === 'Declined' ? 'bg-red-100 text-red-800' : 
+                                                estimate.status === 'Converted to Job' ? 'bg-purple-100 text-purple-800' : 
+                                                estimate.status === 'Closed' ? 'bg-gray-300 text-gray-800' : 
                                                 'bg-gray-100'}`}>{estimate.status}</span>
                                         </td>
                                         <td className="p-3 text-right font-semibold">{formatCurrency(calculateTotal(estimate.lineItems))}</td>
