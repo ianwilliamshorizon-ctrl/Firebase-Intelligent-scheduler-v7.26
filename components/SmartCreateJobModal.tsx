@@ -25,6 +25,8 @@ interface SmartCreateJobModalProps {
     initialPrompt?: string | null;
 }
 
+const normalizeRegistration = (reg: string) => reg.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
 const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({ 
     isOpen, 
     onClose, 
@@ -98,12 +100,13 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
             const contextDate = defaultDate || formatDate(new Date());
             let finalResult = await parseJobRequest(currentPrompt, servicePackages, contextDate);
 
-            const registration = finalResult.vehicleRegistration?.toUpperCase().replace(/\s/g, '');
+            const registration = finalResult.vehicleRegistration;
             if (!registration) {
                 throw new Error("Could not identify a vehicle registration in your request.");
             }
-
-            const found = vehicles.find(v => v.registration.toUpperCase().replace(/\s/g, '') === registration);
+            
+            const normalizedRequestReg = normalizeRegistration(registration);
+            const found = vehicles.find(v => normalizeRegistration(v.registration) === normalizedRequestReg);
             
             if (found && (!finalResult.servicePackageNames || finalResult.servicePackageNames.length === 0)) {
                 finalResult = await parseJobRequest(currentPrompt, servicePackages, contextDate, { make: found.make, model: found.model });
@@ -121,9 +124,7 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
                 setFoundVehicle(found);
             } else {
                 setVehicleExists(false);
-                if (!isEstimateMode) {
-                    setShowAddNewVehicle(true);
-                }
+                setShowAddNewVehicle(true);
             }
         } catch (err: any) {
             setError(err.message || 'An unknown error occurred.');
@@ -348,10 +349,12 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
                         <p><strong>{foundVehicle.make} {foundVehicle.model}</strong> ({foundVehicle.registration})</p>
                     </div>
                 ) : (
-                     <div className="p-3 bg-amber-100 border border-amber-200 rounded-lg text-sm">
-                        <p className="font-bold">Vehicle Not Found</p>
-                        <p>Registration <span className="font-mono bg-amber-200 px-1 rounded">{parsedJob.vehicleRegistration}</span> is not in the system. You can still build the estimate and add the vehicle at the end.</p>
-                    </div>
+                    showAddNewVehicle && (
+                        <div className="p-3 bg-amber-100 border border-amber-200 rounded-lg text-amber-800 mb-4">
+                            <p className="font-bold">Vehicle Not Found</p>
+                            <p className="text-sm">Registration <span className="font-mono bg-amber-200 px-1 rounded">{parsedJob.vehicleRegistration}</span> is not in your database. Please add the vehicle and customer details to proceed.</p>
+                        </div>
+                    )
                 )}
                 
                 <div className="p-3 bg-gray-100 border rounded-lg">

@@ -3,7 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { useData } from '../../core/state/DataContext';
 import { useApp } from '../../core/state/AppContext';
 import { Estimate, EstimateLineItem, Vehicle, ServicePackage } from '../../types';
-import { Plus, Eye, Edit, Trash2, Search, PlusCircle, Wand2, ChevronDown, ChevronUp, Loader2, Printer } from 'lucide-react';
+import { Plus, Eye, Edit, Trash2, Search, PlusCircle, Wand2, ChevronDown, ChevronUp, Loader2, Printer, X } from 'lucide-react';
 import { formatCurrency } from '../../utils/formatUtils';
 import { generateServicePackageName } from '../../core/services/geminiService';
 import { getRelativeDate } from '../../core/utils/dateUtils';
@@ -41,6 +41,7 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [packageToSave, setPackageToSave] = useState<Partial<ServicePackage> | null>(null);
     const [activeEstimate, setActiveEstimate] = useState<Estimate | null>(null);
+    const [notification, setNotification] = useState<{type: 'success' | 'error', message: string} | null>(null);
 
 
     const customerMap = useMemo(() => new Map(customers.map(c => [c.id, `${String(c.forename)} ${String(c.surname)}`])), [customers]);
@@ -61,7 +62,7 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
             } else if (selectedEntityId !== 'all') {
                 if (estimate.entityId !== selectedEntityId) return false;
             }
-            if (estimate.issueDate < thirtyDaysAgo) return false;
+            if (new Date(estimate.issueDate) < thirtyDaysAgo) return false;
 
             const vehicle = vehicleMap.get(estimate.vehicleId);
             const customer = customerMap.get(estimate.customerId);
@@ -94,15 +95,20 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
         setStatusFilter(prev => prev.includes(status) ? prev.filter(s => s !== status) : [...prev, status]);
     };
 
+    const showNotification = (type: 'success' | 'error', message: string) => {
+        setNotification({ type, message });
+        setTimeout(() => setNotification(null), 5000);
+    };
+
     const handleInitiateCreatePackage = async (estimate: Estimate) => {
         const vehicle = vehicleMap.get(estimate.vehicleId);
         if (!vehicle) {
-            alert("Cannot create a package without an associated vehicle.");
+            showNotification('error', "Cannot create a package without an associated vehicle.");
             return;
         }
 
         if (!vehicle.make || !vehicle.model) {
-            alert("Vehicle Make and Model are required to use the Smart Package creation. Please update the vehicle details first.");
+            showNotification('error', "Vehicle Make and Model are required to use the Smart Package creation. Please update the vehicle details first.");
             return; 
         }
 
@@ -127,7 +133,7 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
             setIsModalOpen(true);
 
         } catch (error: any) {
-            alert(`AI failed to create package details: ${error.message}`);
+            showNotification('error', `AI failed to create package details: ${error.message}`);
         } finally {
             setIsAILoading(false);
         }
@@ -144,7 +150,7 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
         } as ServicePackage;
         
         setServicePackages(prev => [...prev, finalPackage]);
-        alert(`Service Package "${name}" created successfully!`);
+        showNotification('success', `Service Package "${name}" created successfully!`);
         
         setIsModalOpen(false);
         setPackageToSave(null);
@@ -166,6 +172,19 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
     
     return (
         <div className="w-full h-full flex flex-col p-4 sm:p-6 bg-gray-50">
+            {notification && (
+                <div className={`p-4 mb-4 rounded-md flex justify-between items-center shadow-sm ${
+                    notification.type === 'success' ? 'bg-green-100 border border-green-200' : 'bg-red-100 border border-red-200'
+                }`}>
+                    <p className={`text-sm font-medium ${
+                        notification.type === 'success' ? 'text-green-800' : 'text-red-800'
+                    }`}>{notification.message}</p>
+                    <button onClick={() => setNotification(null)} className="p-1 rounded-full hover:bg-black/10">
+                        <X size={16} className={`${notification.type === 'success' ? 'text-green-800' : 'text-red-800'}`}/>
+                    </button>
+                </div>
+            )}
+
             <SaveServicePackageModal
                 isOpen={isModalOpen}
                 onClose={() => setIsModalOpen(false)}
@@ -225,13 +244,13 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
                                         <td className="p-3 font-mono">{estimate.estimateNumber}</td>
                                         <td className="p-3">{customerMap.get(estimate.customerId)}</td>
                                         <td className="p-3 font-mono">{vehicleMap.get(estimate.vehicleId)?.registration}</td>
-                                        <td className="p-3">{estimate.issueDate}</td>
+                                        <td className="p-3">{new Date(estimate.issueDate).toLocaleDateString()}</td>
                                         <td className="p-3">
                                             <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
                                                 estimate.status === 'Approved' ? 'bg-green-100 text-green-800' : 
-                                                estimate.status === 'Declined' ? 'bg-red-100 text-red-800' : 
-                                                estimate.status === 'Converted to Job' ? 'bg-purple-100 text-purple-800' : 
-                                                estimate.status === 'Closed' ? 'bg-gray-300 text-gray-800' : 
+                                                estimate.status === 'Declined' ? 'bg-red-100 text-red-800' :
+                                                estimate.status === 'Converted to Job' ? 'bg-purple-100 text-purple-800' :
+                                                estimate.status === 'Closed' ? 'bg-gray-300 text-gray-800' :
                                                 'bg-gray-100'}`}>{estimate.status}</span>
                                         </td>
                                         <td className="p-3 text-right font-semibold">{formatCurrency(calculateTotal(estimate.lineItems))}</td>
@@ -256,7 +275,7 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
                                                     </div>
                                                     <div className="text-xs">
                                                         <p>Created by: {userMap.get(estimate.createdByUserId || '') || 'N/A'}</p>
-                                                        <p>Expires: {estimate.expiryDate}</p>
+                                                        <p>Expires: {new Date(estimate.expiryDate).toLocaleDateString()}</p>
                                                          <button 
                                                             onClick={() => handleInitiateCreatePackage(estimate)}
                                                             disabled={isAILoading && activeEstimate?.id === estimate.id}

@@ -6,11 +6,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "seed": "vite-node core/db/seed.ts"
   },
   "dependencies": {
     "@google-cloud/vertexai": "^1.10.0",
     "firebase": "^12.7.0",
+    "html-react-parser": "^5.2.11",
     "html2canvas": "^1.4.1",
     "jspdf": "^2.5.1",
     "lucide-react": "^0.544.0",
@@ -22,6 +24,7 @@
     "@types/node": "^22.14.0",
     "@vitejs/plugin-react": "^5.0.0",
     "typescript": "~5.8.2",
-    "vite": "^6.2.0"
+    "vite": "^6.2.0",
+    "vite-node": "^5.1.0"
   }
 }

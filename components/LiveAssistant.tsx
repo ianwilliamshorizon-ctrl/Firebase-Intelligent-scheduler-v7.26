@@ -91,8 +91,11 @@ const LiveAssistant: React.FC<LiveAssistantProps> = ({ isOpen, onClose, jobId })
                     )}
                     {messages.map(msg => (
                         <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                            <div className={`max-w-[80%] p-3 rounded-lg text-sm ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-br-none' : 'bg-white border rounded-bl-none text-gray-800'}`}>
-                                {msg.text}
+                            <div 
+                                className={`max-w-[80%] p-3 rounded-lg text-sm ${msg.role === 'user' ? 'bg-indigo-600 text-white rounded-br-none' : 'bg-white border rounded-bl-none text-gray-800'}`}
+                                {...(msg.role === 'model' ? { dangerouslySetInnerHTML: { __html: msg.text } } : {})}
+                            >
+                                {msg.role === 'user' ? msg.text : null}
                             </div>
                         </div>
                     ))}
