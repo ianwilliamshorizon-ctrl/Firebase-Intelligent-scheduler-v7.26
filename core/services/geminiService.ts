@@ -1,9 +1,11 @@
 import { getFunctions } from 'firebase/functions';
 import { EstimateLineItem, Part, ServicePackage } from '../../types';
+import { firebaseConfig } from '../config/firebaseConfig'; // Import the dynamic config
 
 const functions = getFunctions();
 
-const PROJECT_ID = 'intelligent-v726-4242822-8f679';
+// Use the projectId from the dynamically loaded config
+const PROJECT_ID = firebaseConfig.projectId;
 const REGION = 'europe-west1';
 
 const getBaseUrl = () => {

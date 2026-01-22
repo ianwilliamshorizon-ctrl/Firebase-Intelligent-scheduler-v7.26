@@ -3,6 +3,7 @@ import { initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { onRequest } from "firebase-functions/v2/https";
 import { VertexAI } from "@google-cloud/vertexai";
+import { exec } from "child_process";
 
 // Initialize Firebase Admin SDK
 initializeApp();
@@ -41,6 +42,25 @@ const handleCors = (req: any, res: any) => {
     }
     return false;
 };
+
+export const updateSoftware = onRequest({ region: "europe-west1", invoker: "public" }, async (req, res) => {
+    if (handleCors(req, res)) return;
+
+    const { branch } = req.body;
+    if (!branch || (branch !== 'uat' && branch !== 'production')) {
+        res.status(400).json({ success: false, message: "Invalid branch specified." });
+        return;
+    }
+
+    exec(`git pull origin ${branch}`, (error, stdout, stderr) => {
+        if (error) {
+            console.error(`exec error: ${error}`);
+            res.status(500).json({ success: false, message: stderr });
+            return;
+        }
+        res.status(200).json({ success: true, message: stdout });
+    });
+});
 
 export const smartCreateOrchestrator = onRequest({ region: "europe-west1", invoker: "public" }, async (req, res) => {
     if (handleCors(req, res)) return;
@@ -117,7 +137,7 @@ export const smartCreateOrchestrator = onRequest({ region: "europe-west1", invok
             const { availableParts, servicePackages, laborRate } = req.body; // Assuming these are passed for AI
             const prompt = `
             You are an expert automotive service advisor.
-            Your task is to generate a detailed estimate from a customer's request.
+            Your task is to generate a detailed estimate from a customer\'s request.
             Input:
             1. Customer Request: \"${rawText}\"
             2. Vehicle: ${vehicleMatch ? `${vehicleMatch.make} ${vehicleMatch.model}` : 'Not specified'}
@@ -130,7 +150,7 @@ export const smartCreateOrchestrator = onRequest({ region: "europe-west1", invok
             - Use ONLY the provided parts and packages.
             - For labor, set isLabor to true and quantity in hours.
             - Return a single, valid JSON object: { "mainItems": [], "optionalExtras": [], "suggestedNotes": "" }
-            - Do not invent parts or packages. If a part isn't available, mention it in the notes.
+            - Do not invent parts or packages. If a part isn\'t available, mention it in the notes.
             - Return ONLY the JSON object.
             `;
 
@@ -141,7 +161,7 @@ export const smartCreateOrchestrator = onRequest({ region: "europe-west1", invok
                 success: true,
                 matchType: "ai",
                 estimate: JSON.parse(responseText),
-                vehicle: vehicleMatch, // Return vehicle if found, even if package wasn't
+                vehicle: vehicleMatch, // Return vehicle if found, even if package wasn\'t
                 message: "No direct match found. AI-generated estimate provided.",
             });
         }
@@ -186,7 +206,7 @@ export const assistantChat = onRequest({ region: "europe-west1", invoker: "publi
         });
 
         const result = await chat.sendMessage(message || "Hello");
-        const responseText = result.response.candidates?.[0]?.content?.parts?.[0]?.text || "I'm sorry, I couldn't process that.";
+        const responseText = result.response.candidates?.[0]?.content?.parts?.[0]?.text || "I\'m sorry, I couldn\'t process that.";
         
         res.status(200).json({ text: responseText, success: true });
     } catch (error: any) {
@@ -220,7 +240,7 @@ export const generateEstimateFromDescription = onRequest({ region: "europe-west1
 
         const prompt = `
             You are an expert automotive service advisor.
-            Your task is to generate a detailed estimate from a customer's request.
+            Your task is to generate a detailed estimate from a customer\'s request.
             Input:
             1. Customer Request: \"${rawText}\"
             2. Vehicle: ${vehicle.make} ${vehicle.model}
@@ -233,7 +253,7 @@ export const generateEstimateFromDescription = onRequest({ region: "europe-west1
             - Use ONLY the provided parts and packages.
             - For labor, set isLabor to true and quantity in hours.
             - Return a single, valid JSON object: { "mainItems": [], "optionalExtras": [], "suggestedNotes": "" }
-            - Do not invent parts or packages. If a part isn't available, mention it in the notes.
+            - Do not invent parts or packages. If a part isn\'t available, mention it in the notes.
             - Return ONLY the JSON object.
         `;
 

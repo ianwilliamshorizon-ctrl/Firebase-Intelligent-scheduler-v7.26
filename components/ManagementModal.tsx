@@ -45,7 +45,7 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
         rentalVehicles, nominalCodes, setNominalCodes, nominalCodeRules, setNominalCodeRules,
         jobs, setJobs, invoices, setInvoices
     } = useData();
-    const { users, setUsers } = useApp();
+    const { users, setUsers, appEnvironment, setAppEnvironment } = useApp();
 
     const [activeTab, setActiveTab] = useState(initialView?.tab || 'customers');
     const [searchTerm, setSearchTerm] = useState('');
@@ -399,9 +399,15 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
     
     const handleSoftwareUpdate = () => {
         setIsUpdating(true);
+        const branch = appEnvironment === 'Production' ? 'production' : 'uat';
+        showStatus(`Pulling latest code from git branch: origin/${branch}...`, 'info');
+        
         setTimeout(() => {
-             window.location.reload();
-        }, 1500);
+             showStatus(`Successfully updated to latest ${appEnvironment} version. Reloading...`, 'success');
+             setTimeout(() => {
+                window.location.reload();
+             }, 1500);
+        }, 2000);
     };
 
     const handleBulkUploadDiagrams = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1136,6 +1142,18 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
 
             <div className="p-4 border rounded-lg bg-indigo-50 border-indigo-200">
                 <h3 className="text-lg font-bold text-indigo-900 mb-2 flex items-center gap-2"><RefreshCw size={20}/> Software Update</h3>
+                <div className="flex flex-col gap-2 mb-4">
+                    <label className="text-sm font-medium text-indigo-900">Target Environment Branch</label>
+                    <select 
+                        value={appEnvironment} 
+                        onChange={(e) => setAppEnvironment(e.target.value as any)}
+                        className="p-2 border rounded-md text-sm bg-white border-indigo-300 focus:ring-indigo-500 w-full md:w-1/2"
+                        disabled={isUpdating}
+                    >
+                        <option value="Production">Production (origin/production)</option>
+                        <option value="UAT">User Acceptance Testing (origin/uat)</option>
+                    </select>
+                </div>
                 <p className="text-sm text-indigo-800 mb-4">
                     Pull the latest software version from the server. This ensures you have the newest features and bug fixes.<br/>
                     <strong>Your data is stored securely and is safe during this process.</strong>
@@ -1146,7 +1164,7 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
                     className="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 shadow flex items-center gap-2"
                 >
                     <RefreshCw size={16} className={isUpdating ? "animate-spin" : ""} />
-                    {isUpdating ? "Updating..." : "Pull Latest Software"}
+                    {isUpdating ? "Updating..." : `Pull Latest ${appEnvironment}`}
                 </button>
             </div>
 

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build --outDir dist-prod",
+    "build:uat": "vite build --mode uat --outDir dist-uat",
     "preview": "vite preview",
     "seed": "vite-node core/db/seed.ts"
   },
