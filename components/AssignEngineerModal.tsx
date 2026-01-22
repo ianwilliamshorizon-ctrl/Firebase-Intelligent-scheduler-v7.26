@@ -1,19 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { Engineer } from '../types';
+import { Engineer, JobAuditEvent } from '../types';
 import { UserCog, X, Clock } from 'lucide-react';
+import { useApp } from '../core/state/AppContext';
 
 interface AssignEngineerModalProps {
     isOpen: boolean;
     engineers: Engineer[];
     jobInfo: { resourceName?: string; } | null;
     onClose: () => void;
-    onAssign: (engineerId: string, startSegmentIndex: number) => void;
+    onAssign: (engineerId: string, startSegmentIndex: number, auditEvent: JobAuditEvent) => void;
     initialStartSegmentIndex: number;
     initialEngineerId?: string | null;
     timeSegments: string[];
 }
 
 const AssignEngineerModal: React.FC<AssignEngineerModalProps> = ({ isOpen, engineers, jobInfo, onClose, onAssign, initialStartSegmentIndex, initialEngineerId, timeSegments }) => {
+    const { currentUser } = useApp();
     const [selectedEngineerId, setSelectedEngineerId] = useState<string>('');
     const [selectedStartSegmentIndex, setSelectedStartSegmentIndex] = useState<number>(initialStartSegmentIndex);
 
@@ -39,7 +41,17 @@ const AssignEngineerModal: React.FC<AssignEngineerModalProps> = ({ isOpen, engin
             alert("Please select an engineer.");
             return;
         }
-        onAssign(selectedEngineerId, selectedStartSegmentIndex);
+
+        const engineerName = engineers.find(e => e.id === selectedEngineerId)?.name || 'Unknown Engineer';
+
+        const auditEvent: JobAuditEvent = {
+            timestamp: new Date().toISOString(),
+            userId: currentUser!.id,
+            action: 'Engineer Assigned',
+            details: `Assigned to ${engineerName}`
+        };
+
+        onAssign(selectedEngineerId, selectedStartSegmentIndex, auditEvent);
     };
 
     return (

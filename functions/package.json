@@ -2,7 +2,7 @@
   "name": "functions",
   "description": "Cloud Functions for Firebase",
   "scripts": {
-    "serve": "firebase emulators:start --only functions",
+    "serve": "firebase emulators:start --only functions,firestore,auth",
     "shell": "firebase functions:shell",
     "start": "npm run shell",
     "deploy": "firebase deploy --only functions",
@@ -16,13 +16,13 @@
   "dependencies": {
     "@google-cloud/vertexai": "latest",
     "cors": "latest",
-    "firebase": "^12.8.0",
+    "firebase": "^10.8.0",
     "firebase-admin": "latest",
     "firebase-functions": "latest"
   },
   "devDependencies": {
     "@types/caseless": "^0.12.5",
-    "@types/request": "^2.48.13",
+    "@types/request": "^2.48.12",
     "@types/tough-cookie": "^4.0.5",
     "firebase-functions-test": "^3.1.0",
     "graphql": "latest",

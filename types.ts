@@ -248,6 +248,17 @@ export interface VehicleDamagePoint {
     notes: string;
 }
 
+// --- NEW ---
+export type JobAction = 'Job Created' | 'Engineer Assigned' | 'Parts Ordered' | 'Invoice Created';
+
+export interface JobAuditEvent {
+    timestamp: string;
+    userId: string;
+    action: JobAction;
+    details?: string;
+}
+// --- END NEW ---
+
 export interface Job {
     id: string;
     entityId: string;
@@ -274,6 +285,7 @@ export interface Job {
     damagePoints?: VehicleDamagePoint[];
     tyreDepths?: { osf?: number; nsf?: number; osr?: number; nsr?: number };
     collectedBy?: string;
+    auditTrail?: JobAuditEvent[]; // New field for audit trail
 }
 
 export interface Invoice {

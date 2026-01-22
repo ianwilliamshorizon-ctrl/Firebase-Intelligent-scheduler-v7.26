@@ -8,9 +8,11 @@ const REGION = 'europe-west1';
 
 const getBaseUrl = () => {
    const host = window.location.hostname;
-   if (host.includes('localhost') || host.includes('127.0.0.1')) {
+   // If it's a dev environment (localhost or cloud workstation), use the local emulator URL.
+   if (host.includes('localhost') || host.includes('127.0.0.1') || host.includes('cloudworkstations.dev')) {
        return `http://127.0.0.1:5001/${PROJECT_ID}/${REGION}`;
    } else {
+       // Otherwise, use the live function URL.
        return `https://${REGION}-${PROJECT_ID}.cloudfunctions.net`;
    }
 };
@@ -38,6 +40,22 @@ const callFirebaseFunction = async (functionName: string, payload: object): Prom
         console.error(`Error calling function '${functionName}':`, error);
         throw error;
     }
+};
+
+export const smartCreateOrchestrator = async (
+    rawText: string, 
+    businessEntityId: string, 
+    availableParts: Part[], 
+    servicePackages: ServicePackage[], 
+    laborRate: number
+): Promise<any> => {
+    return callFirebaseFunction('smartCreateOrchestrator', { 
+        rawText, 
+        businessEntityId, 
+        availableParts, 
+        servicePackages, 
+        laborRate 
+    });
 };
 
 export const generateServicePackageName = async (lineItems: EstimateLineItem[], vehicleMake: string, vehicleModel: string): Promise<{ packageName: string }> => {
