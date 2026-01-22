@@ -59,8 +59,8 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const [users, setUsers] = usePersistentState<T.User[]>('brooks_users', getInitialUsers);
     
     // Auth State
-    const [currentUser, setCurrentUser] = useState<T.User>(users[0] || getInitialUsers()[0]);
-    const [isAuthenticated, setIsAuthenticated] = useState(false);
+    const [currentUser, setCurrentUser] = usePersistentState<T.User>('brooks_currentUser', () => users[0] || getInitialUsers()[0]);
+    const [isAuthenticated, setIsAuthenticated] = usePersistentState('brooks_isAuthenticated', () => false);
 
     const { businessEntities } = useData();
     

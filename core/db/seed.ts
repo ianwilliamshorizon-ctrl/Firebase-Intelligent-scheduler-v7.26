@@ -67,8 +67,6 @@ const seedDatabase = async () => {
   try {
     console.log('Seeding customers...');
     for (const customer of customers) {
-      // NOTE: In your live app, you use `customer_${customer.id}` but your initialData.ts uses IDs like 'OCON0001'.
-      // Using a prefix for simplicity here.
       await setItem(`customer_${customer.id}`, customer);
     }
 
@@ -84,5 +82,6 @@ const seedDatabase = async () => {
   }
 };
 
-// Automatically run the seed function if the file is executed directly
-seedDatabase();
+if (import.meta.env.VITE_APP_ENVIRONMENT === 'development') {
+  seedDatabase();
+}
