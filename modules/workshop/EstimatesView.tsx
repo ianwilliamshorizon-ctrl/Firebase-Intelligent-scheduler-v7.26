@@ -2,13 +2,14 @@
 import React, { useState, useMemo } from 'react';
 import { useData } from '../../core/state/DataContext';
 import { useApp } from '../../core/state/AppContext';
-import { Estimate, EstimateLineItem, Vehicle } from '../../types';
-import { Plus, Eye, Edit, Trash2, Search, PlusCircle, Wand2, ChevronDown, ChevronUp, Loader2, Printer } from 'lucide-react';
+import { Estimate, EstimateLineItem, Vehicle, ServicePackage } from '../../types';
+import { Plus, Eye, Edit, Trash2, Search, PlusCircle, Wand2, ChevronDown, ChevronUp, Loader2, Printer, X } from 'lucide-react';
 import { formatCurrency } from '../../utils/formatUtils';
 import { generateServicePackageName } from '../../core/services/geminiService';
 import { getRelativeDate } from '../../core/utils/dateUtils';
 import PrintableEstimateList from '../../components/PrintableEstimateList';
 import { usePrint } from '../../core/hooks/usePrint';
+import SaveServicePackageModal from '../../components/SaveServicePackageModal';
 
 const StatusFilter = ({ statuses, selectedStatuses, onToggle }: { statuses: readonly Estimate['status'][]; selectedStatuses: Estimate['status'][]; onToggle: (status: Estimate['status']) => void; }) => (
     <div className="flex flex-wrap gap-2 items-center">
@@ -21,8 +22,7 @@ const StatusFilter = ({ statuses, selectedStatuses, onToggle }: { statuses: read
                     selectedStatuses.includes(status)
                         ? 'bg-indigo-600 text-white shadow'
                         : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
-                }`}
-            >
+                }`}>
                 {status}
             </button>
         ))}
@@ -37,7 +37,12 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
     const [filter, setFilter] = useState('');
     const [statusFilter, setStatusFilter] = useState<Estimate['status'][]>([]);
     const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
-    const [isCreatingPackage, setIsCreatingPackage] = useState(false);
+    const [isAILoading, setIsAILoading] = useState(false);
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [packageToSave, setPackageToSave] = useState<Partial<ServicePackage> | null>(null);
+    const [activeEstimate, setActiveEstimate] = useState<Estimate | null>(null);
+    const [notification, setNotification] = useState<{type: 'success' | 'error', message: string} | null>(null);
+
 
     const customerMap = useMemo(() => new Map(customers.map(c => [c.id, `${String(c.forename)} ${String(c.surname)}`])), [customers]);
     const vehicleMap = useMemo(() => new Map(vehicles.map(v => [v.id, v])), [vehicles]);
@@ -57,7 +62,7 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
             } else if (selectedEntityId !== 'all') {
                 if (estimate.entityId !== selectedEntityId) return false;
             }
-            if (estimate.issueDate < thirtyDaysAgo) return false;
+            if (new Date(estimate.issueDate) < thirtyDaysAgo) return false;
 
             const vehicle = vehicleMap.get(estimate.vehicleId);
             const customer = customerMap.get(estimate.customerId);
@@ -90,38 +95,68 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
         setStatusFilter(prev => prev.includes(status) ? prev.filter(s => s !== status) : [...prev, status]);
     };
 
-    const handleCreatePackage = async (estimate: Estimate) => {
+    const showNotification = (type: 'success' | 'error', message: string) => {
+        setNotification({ type, message });
+        setTimeout(() => setNotification(null), 5000);
+    };
+
+    const handleInitiateCreatePackage = async (estimate: Estimate) => {
         const vehicle = vehicleMap.get(estimate.vehicleId);
         if (!vehicle) {
-            alert("Cannot create a package without an associated vehicle.");
+            showNotification('error', "Cannot create a package without an associated vehicle.");
             return;
         }
 
-        setIsCreatingPackage(true);
+        if (!vehicle.make || !vehicle.model) {
+            showNotification('error', "Vehicle Make and Model are required to use the Smart Package creation. Please update the vehicle details first.");
+            return; 
+        }
+
+        setIsAILoading(true);
+        setActiveEstimate(estimate);
+
         try {
-            const { name, description } = await generateServicePackageName(estimate.lineItems, vehicle.make, vehicle.model);
+            const { packageName } = await generateServicePackageName(estimate.lineItems, vehicle.make, vehicle.model);
+            const description = (estimate.lineItems || []).map(i => i.description).join(', ');
             const totalNet = (estimate.lineItems || []).filter(item => !item.isPackageComponent).reduce((sum, item) => sum + (item.quantity * item.unitPrice), 0);
 
-            const newPackage: any = {
-                id: `pkg_${Date.now()}`,
-                entityId: estimate.entityId,
-                name,
-                description,
-                totalPrice: totalNet, // Using net price for simplicity
-                costItems: estimate.lineItems.map(li => ({...li, id: crypto.randomUUID()})),
+            setPackageToSave({
+                name: `${vehicle.make} ${packageName}`,
+                description: description,
+                totalPrice: totalNet,
+                items: (estimate.lineItems || []).map(li => ({...li, id: crypto.randomUUID()})),
                 applicableMake: vehicle.make,
                 applicableModel: vehicle.model,
-            };
+                entityId: estimate.entityId,
+            });
             
-            setServicePackages(prev => [...prev, newPackage]);
-            alert(`Service Package "${name}" created successfully!`);
+            setIsModalOpen(true);
 
         } catch (error: any) {
-            alert(`AI failed to create package: ${error.message}`);
+            showNotification('error', `AI failed to create package details: ${error.message}`);
         } finally {
-            setIsCreatingPackage(false);
+            setIsAILoading(false);
         }
     };
+
+    const handleConfirmSavePackage = (name: string, description: string) => {
+        if (!packageToSave || !activeEstimate) return;
+
+        const finalPackage: ServicePackage = {
+            ...packageToSave,
+            id: `pkg_${Date.now()}`,
+            name: name,
+            description: description,
+        } as ServicePackage;
+        
+        setServicePackages(prev => [...prev, finalPackage]);
+        showNotification('success', `Service Package "${name}" created successfully!`);
+        
+        setIsModalOpen(false);
+        setPackageToSave(null);
+        setActiveEstimate(null);
+    };
+
 
     const handlePrintList = () => {
         print(
@@ -137,6 +172,28 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
     
     return (
         <div className="w-full h-full flex flex-col p-4 sm:p-6 bg-gray-50">
+            {notification && (
+                <div className={`p-4 mb-4 rounded-md flex justify-between items-center shadow-sm ${
+                    notification.type === 'success' ? 'bg-green-100 border border-green-200' : 'bg-red-100 border border-red-200'
+                }`}>
+                    <p className={`text-sm font-medium ${
+                        notification.type === 'success' ? 'text-green-800' : 'text-red-800'
+                    }`}>{notification.message}</p>
+                    <button onClick={() => setNotification(null)} className="p-1 rounded-full hover:bg-black/10">
+                        <X size={16} className={`${notification.type === 'success' ? 'text-green-800' : 'text-red-800'}`}/>
+                    </button>
+                </div>
+            )}
+
+            <SaveServicePackageModal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                onSave={handleConfirmSavePackage}
+                initialName={packageToSave?.name}
+                initialDescription={packageToSave?.description}
+                isLoading={false}
+            />
+
             <header className="flex justify-between items-center mb-4 flex-shrink-0">
                 <h2 className="text-2xl font-bold text-gray-800">Estimates (Last 30 Days)</h2>
                 <div className="flex items-center gap-2">
@@ -187,7 +244,7 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
                                         <td className="p-3 font-mono">{estimate.estimateNumber}</td>
                                         <td className="p-3">{customerMap.get(estimate.customerId)}</td>
                                         <td className="p-3 font-mono">{vehicleMap.get(estimate.vehicleId)?.registration}</td>
-                                        <td className="p-3">{estimate.issueDate}</td>
+                                        <td className="p-3">{new Date(estimate.issueDate).toLocaleDateString()}</td>
                                         <td className="p-3">
                                             <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
                                                 estimate.status === 'Approved' ? 'bg-green-100 text-green-800' : 
@@ -218,14 +275,14 @@ const EstimatesView = ({ onOpenEstimateModal, onViewEstimate, onSmartCreateClick
                                                     </div>
                                                     <div className="text-xs">
                                                         <p>Created by: {userMap.get(estimate.createdByUserId || '') || 'N/A'}</p>
-                                                        <p>Expires: {estimate.expiryDate}</p>
+                                                        <p>Expires: {new Date(estimate.expiryDate).toLocaleDateString()}</p>
                                                          <button 
-                                                            onClick={() => handleCreatePackage(estimate)}
-                                                            disabled={isCreatingPackage}
+                                                            onClick={() => handleInitiateCreatePackage(estimate)}
+                                                            disabled={isAILoading && activeEstimate?.id === estimate.id}
                                                             className="mt-2 w-full flex items-center justify-center gap-2 py-1.5 px-2 bg-teal-600 text-white font-semibold rounded-lg hover:bg-teal-700 disabled:opacity-50"
                                                         >
-                                                            {isCreatingPackage ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
-                                                            {isCreatingPackage ? 'Creating...' : 'Create Service Package'}
+                                                            {isAILoading && activeEstimate?.id === estimate.id ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
+                                                            {isAILoading && activeEstimate?.id === estimate.id ? 'Analyzing...' : 'Save as Package'}
                                                         </button>
                                                     </div>
                                                 </div>

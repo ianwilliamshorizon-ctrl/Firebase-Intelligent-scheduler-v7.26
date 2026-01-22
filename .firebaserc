@@ -1,0 +1,18 @@
+{
+  "projects": {
+    "production": "intelligent-v726-4242822-8f679"
+  },
+  "targets": {
+    "intelligent-v726-4242822-8f679": {
+      "hosting": {
+        "production": [
+          "intelligent-v726-4242822-8f679"
+        ],
+        "uat": [
+          "intelligent-v726-4242822-8f679-39527"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

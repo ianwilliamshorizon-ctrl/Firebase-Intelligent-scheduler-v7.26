@@ -1,6 +1,6 @@
 
 import { initializeApp } from 'firebase/app';
-import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, getDocs, onSnapshot, Firestore } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, getDocs, onSnapshot, Firestore, connectFirestoreEmulator } from 'firebase/firestore';
 import { firebaseConfig, COLLECTION_NAME } from '../config/firebaseConfig';
 
 // --- Configuration Check ---
@@ -16,9 +16,20 @@ if (isFirebaseConfigured) {
         const app = initializeApp(firebaseConfig);
         db = getFirestore(app);
         console.log("Connected to Firebase Firestore");
+
+        // --- EMULATOR CONNECTION LOGIC ---
+        // This logic handles connecting to the emulator in different environments.
+
+        // Check for the Vite environment variable (for browser/frontend).
+        // The value (the proxy URL) is provided by the remote workstation.
+        // Fallback to '127.0.0.1' for the node environment (seed script).
+        const host = import.meta.env.VITE_FIRESTORE_EMULATOR_HOST || '127.0.0.1';
+
+        connectFirestoreEmulator(db, host, 8080);
+        console.log(`Using Firestore Emulator at ${host}:8080`);
+
     } catch (e) {
         console.error("Failed to initialize Firebase:", e);
-        // Fallback flag could be set here if needed, but db being null handles it
     }
 } else {
     console.warn("Firebase not configured. Using local IndexedDB.");

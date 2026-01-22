@@ -38,9 +38,19 @@ interface AppContextType {
     setConfirmation: React.Dispatch<React.SetStateAction<ConfirmationState>>;
     backupSchedule: T.BackupSchedule;
     setBackupSchedule: React.Dispatch<React.SetStateAction<T.BackupSchedule>>;
+    appEnvironment: T.AppEnvironment;
+    setAppEnvironment: React.Dispatch<React.SetStateAction<T.AppEnvironment>>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
+
+const getInitialEnvironment = (): T.AppEnvironment => {
+    const env = import.meta.env.VITE_APP_ENVIRONMENT;
+    if (env === 'UAT' || env === 'Production' || env === 'Development') {
+        return env;
+    }
+    return 'Production';
+};
 
 export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [currentView, setCurrentView] = useState<T.ViewType>('dashboard');
@@ -69,6 +79,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         enabled: true,
         times: ['12:00', '18:00'],
     }));
+
+    // Environment State
+    const [appEnvironment, setAppEnvironment] = useState<T.AppEnvironment>(getInitialEnvironment());
 
     // Filter business entities to show in the main dropdown.
     // Restricted to only 'Workshop' types as requested.
@@ -127,6 +140,8 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setConfirmation,
         backupSchedule,
         setBackupSchedule,
+        appEnvironment,
+        setAppEnvironment,
     };
 
     return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

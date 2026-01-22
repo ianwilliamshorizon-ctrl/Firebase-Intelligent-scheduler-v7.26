@@ -1,8 +1,8 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { X, Loader2, Wand2, Check, Car, Plus, Trash2 } from 'lucide-react';
-import { parseJobRequest, generateEstimateFromDescription } from '../core/services/geminiService';
-import { Vehicle, ServicePackage, Customer, EstimateLineItem, Part } from '../types';
+import { smartCreateOrchestrator } from '../core/services/geminiService';
+import { Vehicle, ServicePackage, Customer, EstimateLineItem, Part, JobAuditEvent } from '../types';
 import { formatDate, getTodayISOString, getFutureDateISOString } from '../core/utils/dateUtils';
 import AddNewVehicleForm from './AddNewVehicleForm';
 import { useData } from '../core/state/DataContext';
@@ -25,6 +25,8 @@ interface SmartCreateJobModalProps {
     initialPrompt?: string | null;
 }
 
+const normalizeRegistration = (reg: string) => reg.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
 const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({ 
     isOpen, 
     onClose, 
@@ -40,7 +42,7 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
     initialPrompt,
 }) => {
     const { parts, taxRates } = useData();
-    const { filteredBusinessEntities: businessEntities, selectedEntityId } = useApp();
+    const { filteredBusinessEntities: businessEntities, selectedEntityId, currentUser } = useApp();
 
     const [prompt, setPrompt] = useState(initialPrompt || '');
     const [parsedJob, setParsedJob] = useState<any>(null);
@@ -55,6 +57,7 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
     const [optionalItems, setOptionalItems] = useState<EstimateLineItem[]>([]);
     const [notes, setNotes] = useState('');
     const [showAddNewVehicle, setShowAddNewVehicle] = useState(false);
+    const [step, setStep] = useState('initial');
 
     const isEstimateMode = creationMode === 'estimate';
     const standardTaxRateId = useMemo(() => taxRates.find(t => t.code === 'T1')?.id, [taxRates]);
@@ -73,121 +76,17 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
             setOptionalItems([]);
             setNotes('');
             setShowAddNewVehicle(false);
+            setStep('initial');
 
             if (promptToUse) {
-               // Use a timeout to allow the modal to render before starting the async operation
                setTimeout(() => handleParseRequest(promptToUse), 100);
            }
         }
     }, [isOpen, initialPrompt]);
 
-    const handleParseRequest = async (promptOverride?: string) => {
-        const currentPrompt = promptOverride || prompt;
-        if (!currentPrompt.trim()) {
-            setError('Please enter a description.');
-            return;
-        }
-        setIsLoading(true);
-        setError('');
-        setParsedJob(null);
-        setVehicleExists(null);
-        setFoundVehicle(null);
-        setNotes('');
-
-        try {
-            const contextDate = defaultDate || formatDate(new Date());
-            let finalResult = await parseJobRequest(currentPrompt, servicePackages, contextDate);
-
-            const registration = finalResult.vehicleRegistration?.toUpperCase().replace(/\s/g, '');
-            if (!registration) {
-                throw new Error("Could not identify a vehicle registration in your request.");
-            }
-
-            const found = vehicles.find(v => v.registration.toUpperCase().replace(/\s/g, '') === registration);
-            
-            if (found && (!finalResult.servicePackageNames || finalResult.servicePackageNames.length === 0)) {
-                finalResult = await parseJobRequest(currentPrompt, servicePackages, contextDate, { make: found.make, model: found.model });
-            }
-
-            if (!finalResult.scheduledDate && defaultDate && !isEstimateMode) {
-                finalResult.scheduledDate = defaultDate;
-            }
-            
-            setParsedJob(finalResult);
-            setNotes(finalResult.notes || '');
-            
-            if (found) {
-                setVehicleExists(true);
-                setFoundVehicle(found);
-            } else {
-                setVehicleExists(false);
-                if (!isEstimateMode) {
-                    setShowAddNewVehicle(true);
-                }
-            }
-        } catch (err: any) {
-            setError(err.message || 'An unknown error occurred.');
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    const handleFinalCreate = () => {
-        if (!vehicleExists && isEstimateMode) {
-            setShowAddNewVehicle(true);
-            return;
-        }
-
-        if (isEstimateMode) {
-            onEstimateCreate({
-                ...parsedJob,
-                vehicleRegistration: foundVehicle!.registration,
-                lineItems,
-                notes,
-                issueDate: getTodayISOString(),
-                expiryDate: getFutureDateISOString(30),
-                status: 'Draft'
-            });
-        } else {
-             onJobCreate(parsedJob);
-        }
-        handleClose();
-    };
-
-    const handleSaveNewVehicleAndCreate = (newCustomer: Customer, newVehicle: Vehicle) => {
-        if (isEstimateMode) {
-            onVehicleAndEstimateCreate(newCustomer, newVehicle, { 
-                ...parsedJob, 
-                lineItems, 
-                notes,
-                issueDate: getTodayISOString(),
-                expiryDate: getFutureDateISOString(30),
-                status: 'Draft'
-            });
-        } else {
-            onVehicleAndJobCreate(newCustomer, newVehicle, parsedJob);
-        }
-        handleClose();
-    };
-
-    const handleClose = () => {
-        onClose();
-    };
-    
-    const availablePackages = useMemo(() => {
-        if (!foundVehicle) return servicePackages.filter(p => !p.applicableMake);
-        return servicePackages.filter(p => {
-            if (!p.applicableMake) return true;
-            if (p.applicableMake.toLowerCase() === foundVehicle.make.toLowerCase()) {
-                return !p.applicableModel || p.applicableModel.toLowerCase() === foundVehicle.model.toLowerCase();
-            }
-            return false;
-        });
-    }, [servicePackages, foundVehicle]);
-
     const handleSelectPackage = (packageId: string) => {
         const pkg = servicePackages.find(p => p.id === packageId);
-        if (!pkg) return;
+        if (!pkg || lineItems.some(li => li.servicePackageId === packageId)) return;
         
         const totalCost = (pkg.costItems || []).reduce((sum, item) => sum + ((item.unitCost || 0) * item.quantity), 0);
         const headerItem: EstimateLineItem = {
@@ -206,67 +105,159 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
         setLineItems(prev => [...prev, headerItem, ...childItems]);
     };
 
-    const handleAiGenerate = async () => {
-        setIsGeneratingAiEstimate(true);
+    const handleParseRequest = async (promptOverride?: string) => {
+        const currentPrompt = promptOverride || prompt;
+        if (!currentPrompt.trim()) {
+            setStep(isEstimateMode ? 'build_estimate' : 'confirm_job');
+            return;
+        }
+
+        setIsLoading(true);
         setError('');
+
         try {
             const entity = businessEntities.find(e => e.id === selectedEntityId);
             if (!entity) throw new Error("Could not find selected business entity.");
 
-            const { mainItems, optionalExtras, suggestedNotes } = await generateEstimateFromDescription(
-                prompt,
-                foundVehicle ? { make: foundVehicle.make, model: foundVehicle.model } : { make: 'Unknown', model: 'Unknown' },
-                parts,
+            const result = await smartCreateOrchestrator(
+                currentPrompt, 
+                entity.id,
+                parts, 
                 availablePackages,
                 entity.laborRate || 100
             );
 
-            const processAiItems = (items: Partial<EstimateLineItem>[], isOptional = false): EstimateLineItem[] => {
-                const newItems: EstimateLineItem[] = [];
-                for (const item of items) {
-                    if (item.servicePackageName) {
-                        const pkg = servicePackages.find(p => p.name === item.servicePackageName);
-                        if (pkg) handleSelectPackage(pkg.id);
-                        continue;
-                    }
-                    const newItem: EstimateLineItem = {
-                        id: crypto.randomUUID(),
-                        description: item.description || '', quantity: item.quantity || 1,
-                        isLabor: item.isLabor || false, taxCodeId: standardTaxRateId,
-                        partNumber: item.partNumber, unitPrice: 0, unitCost: 0, isOptional,
-                    };
-                    if (item.isLabor) {
-                        newItem.unitPrice = entity.laborRate || 0;
-                        newItem.unitCost = entity.laborCostRate || 0;
-                    } else if (item.partNumber) {
-                        const part = parts.find(p => p.partNumber === item.partNumber);
-                        if (part) {
-                            newItem.description = part.description; newItem.partId = part.id;
-                            newItem.unitPrice = part.salePrice; newItem.unitCost = part.costPrice;
-                            newItem.taxCodeId = part.taxCodeId || standardTaxRateId;
-                        }
-                    }
-                    newItems.push(newItem);
+            if (result.matchType === 'database' && result.vehicle && result.servicePackage) {
+                setFoundVehicle(result.vehicle);
+                setVehicleExists(true);
+                handleSelectPackage(result.servicePackage.id);
+                setStep('build_estimate');
+            } else if (result.matchType === 'ai' && result.estimate) {
+                if(result.vehicle){
+                    setFoundVehicle(result.vehicle);
+                    setVehicleExists(true);
                 }
-                return newItems;
-            };
-
-            const processedMainItems = processAiItems(mainItems);
-            setLineItems(prev => [...prev, ...processedMainItems]);
-
-            const processedOptionalItems = processAiItems(optionalExtras, true);
-            setOptionalItems(prev => [...prev, ...processedOptionalItems]);
-
-            if (suggestedNotes) {
-                setNotes(prev => prev ? `${prev}\n\n[AI Suggestions]\n${suggestedNotes}` : `[AI Suggestions]\n${suggestedNotes}`);
+                const { mainItems, optionalExtras, suggestedNotes } = result.estimate;
+                const processAiItems = (items: Partial<EstimateLineItem>[], isOptional = false): EstimateLineItem[] => {
+                    return items.map(item => {
+                        if (item.servicePackageName) {
+                            const pkg = servicePackages.find(p => p.name === item.servicePackageName);
+                            if (pkg) handleSelectPackage(pkg.id);
+                            return null;
+                        }
+                        const newItem: EstimateLineItem = {
+                            id: crypto.randomUUID(),
+                            description: item.description || '', quantity: item.quantity || 1,
+                            isLabor: item.isLabor || false, taxCodeId: standardTaxRateId,
+                            partNumber: item.partNumber, unitPrice: 0, unitCost: 0, isOptional,
+                        };
+                        if (item.isLabor) {
+                            newItem.unitPrice = entity.laborRate || 0;
+                            newItem.unitCost = entity.laborCostRate || 0;
+                        } else if (item.partNumber) {
+                            const part = parts.find(p => p.partNumber === item.partNumber);
+                            if (part) {
+                                newItem.description = part.description; newItem.partId = part.id;
+                                newItem.unitPrice = part.salePrice; newItem.unitCost = part.costPrice;
+                                newItem.taxCodeId = part.taxCodeId || standardTaxRateId;
+                            }
+                        }
+                        return newItem;
+                    }).filter((item): item is EstimateLineItem => item !== null);
+                };
+                setLineItems(processAiItems(mainItems));
+                setOptionalItems(processAiItems(optionalExtras, true));
+                if (suggestedNotes) {
+                    setNotes(prev => prev ? `${prev}\n\n[AI Suggestions]\n${suggestedNotes}` : `[AI Suggestions]\n${suggestedNotes}`);
+                }
+                setStep('build_estimate');
+            } else {
+                 // Fallback to manual mode if AI fails or provides no items
+                 setParsedJob({ description: currentPrompt });
+                 setStep(isEstimateMode ? 'build_estimate' : 'confirm_job');
             }
 
         } catch (err: any) {
-            setError(err.message);
+            setError(`Orchestration failed: ${err.message}. Please proceed manually.`);
+            setParsedJob({ description: currentPrompt });
+            setStep(isEstimateMode ? 'build_estimate' : 'confirm_job');
         } finally {
-            setIsGeneratingAiEstimate(false);
+            setIsLoading(false);
         }
     };
+
+    const handleFinalCreate = () => {
+        if (!foundVehicle && !showAddNewVehicle) {
+            setError("Please select or add a vehicle first.");
+            return;
+        }
+        if (showAddNewVehicle) return;
+        
+        const auditTrail: JobAuditEvent[] = [{
+            timestamp: new Date().toISOString(),
+            userId: currentUser!.id,
+            action: 'Job Created',
+        }];
+
+        if (isEstimateMode) {
+            onEstimateCreate({
+                ...parsedJob,
+                vehicleId: foundVehicle!.id,
+                customerId: foundVehicle!.customerId,
+                lineItems,
+                notes,
+                issueDate: getTodayISOString(),
+                expiryDate: getFutureDateISOString(30),
+                status: 'Draft'
+            });
+        } else {
+             onJobCreate({ ...parsedJob, vehicleId: foundVehicle!.id, customerId: foundVehicle!.customerId, auditTrail });
+        }
+        handleClose();
+    };
+
+    const handleSaveNewVehicleAndCreate = (newCustomer: Customer, newVehicle: Vehicle) => {
+        setFoundVehicle(newVehicle);
+        setShowAddNewVehicle(false);
+
+        const auditTrail: JobAuditEvent[] = [{
+            timestamp: new Date().toISOString(),
+            userId: currentUser!.id,
+            action: 'Job Created',
+        }];
+
+        const commonData = {
+            ...parsedJob,
+            vehicleId: newVehicle.id,
+            customerId: newCustomer.id,
+            notes,
+            auditTrail,
+        };
+
+        if (isEstimateMode) {
+             // This will now be handled by the main create button
+             // so we just update the state and let the user click create.
+             setLineItems([]); // Or re-run AI with new vehicle info
+        } else {
+            onVehicleAndJobCreate(newCustomer, newVehicle, commonData);
+            handleClose();
+        }
+    };
+
+    const handleClose = () => {
+        onClose();
+    };
+    
+    const availablePackages = useMemo(() => {
+        if (!foundVehicle) return servicePackages.filter(p => !p.applicableMake);
+        return servicePackages.filter(p => {
+            if (!p.applicableMake) return true;
+            if (p.applicableMake.toLowerCase() === foundVehicle.make.toLowerCase()) {
+                return !p.applicableModel || p.applicableModel.toLowerCase() === foundVehicle.model.toLowerCase();
+            }
+            return false;
+        });
+    }, [servicePackages, foundVehicle]);
     
     const handleRemoveLineItem = (id: string) => {
         const itemToRemove = lineItems.find(i => i.id === id);
@@ -286,7 +277,7 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
 
     const renderInitialPrompt = () => (
         <div>
-            <p className="text-sm text-gray-600 mb-4">Describe the {isEstimateMode ? 'work required' : 'job'} in plain English. {defaultDate ? `Date is pre-selected as ${defaultDate}.` : `Try: "Book an MOT and a Minor Service for the Ford Transit REG123 for tomorrow."`}</p>
+            <p className="text-sm text-gray-600 mb-4">Describe the {isEstimateMode ? 'work required' : 'job'} in plain English. The AI will try to parse it, but you can always enter details manually. {defaultDate && `Date is pre-selected as ${defaultDate}.`}</p>
             <textarea
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
@@ -294,45 +285,82 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
                 rows={3}
                 className="w-full mt-1 p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500"
             />
-            <button
-                onClick={() => handleParseRequest()}
-                className="mt-4 w-full flex justify-center items-center py-3 bg-indigo-600 text-white font-semibold rounded-lg shadow-md hover:bg-indigo-700 transition duration-200"
-                disabled={isLoading}
-            >
-                {isLoading ? <Loader2 size={20} className="mr-2 animate-spin"/> : <Wand2 size={20} className="mr-2" />}
-                {isLoading ? 'Analyzing...' : `Parse ${isEstimateMode ? 'Estimate' : 'Job'} Request`}
-            </button>
+            <div className="flex justify-between items-center mt-4">
+                <button
+                    onClick={() => setStep(isEstimateMode ? 'build_estimate' : 'confirm_job')}
+                    className="text-sm font-semibold text-gray-600 hover:text-gray-800"
+                >
+                    Skip & Enter Manually
+                </button>
+                <button
+                    onClick={() => handleParseRequest()}
+                    className="flex justify-center items-center py-3 px-6 bg-indigo-600 text-white font-semibold rounded-lg shadow-md hover:bg-indigo-700 transition duration-200"
+                    disabled={isLoading}
+                >
+                    {isLoading ? <Loader2 size={20} className="mr-2 animate-spin"/> : <Wand2 size={20} className="mr-2" />}
+                    {isLoading ? 'Analyzing...' : `Smart Create`}
+                </button>
+            </div>
         </div>
     );
     
     const renderJobConfirm = () => (
         <div className="animate-fade-in">
             {showAddNewVehicle ? (
-                <div>
-                    <div className="p-3 bg-amber-100 border border-amber-200 rounded-lg text-amber-800 mb-4">
-                        <p className="font-bold">Vehicle Not Found</p>
-                        <p className="text-sm">Registration <span className="font-mono bg-amber-200 px-1 rounded">{parsedJob.vehicleRegistration}</span> is not in the system. Please add vehicle and customer details to proceed.</p>
-                    </div>
-                    <AddNewVehicleForm
-                        initialRegistration={parsedJob.vehicleRegistration}
-                        onSave={handleSaveNewVehicleAndCreate}
-                        onCancel={handleClose}
-                        customers={customers}
-                        saveButtonText="Save & Create Job"
-                    />
-                </div>
+                <AddNewVehicleForm
+                    initialRegistration={parsedJob?.vehicleRegistration}
+                    onSave={handleSaveNewVehicleAndCreate}
+                    onCancel={() => setShowAddNewVehicle(false)}
+                    customers={customers}
+                    saveButtonText={`Save Vehicle & Create ${isEstimateMode ? 'Estimate' : 'Job'}`}
+                />
             ) : (
                 <div className="p-4 bg-gray-50 border border-gray-200 rounded-lg space-y-3">
-                    <h3 className="font-semibold text-lg text-gray-800">Please Confirm Job Details:</h3>
-                    {foundVehicle && <div className="p-3 bg-green-100 border border-green-200 rounded-lg text-green-800">
-                        <p className="font-bold flex items-center gap-2"><Car size={16}/> Vehicle Found</p>
-                        <p><strong>Registration:</strong> {foundVehicle?.registration}</p>
-                        <p><strong>Vehicle:</strong> {foundVehicle?.make} {foundVehicle?.model}</p>
-                    </div>}
-                    <div><strong>Description:</strong> {parsedJob.description}</div>
-                    <div><strong>Date:</strong> {parsedJob.scheduledDate}</div>
-                    <button onClick={handleFinalCreate} className="w-full flex justify-center items-center py-3 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 transition duration-200">
-                        <Check size={20} className="mr-2" /> Confirm and Create Job
+                    <h3 className="font-semibold text-lg text-gray-800">Confirm Details</h3>
+                    
+                    {foundVehicle ? (
+                        <div className="p-3 bg-green-100 border border-green-200 rounded-lg text-green-800">
+                            <p className="font-bold flex items-center gap-2"><Car size={16}/> Vehicle Found</p>
+                            <p><strong>Registration:</strong> {foundVehicle.registration}</p>
+                            <p><strong>Vehicle:</strong> {foundVehicle.make} {foundVehicle.model}</p>
+                        </div>
+                    ) : (
+                         <div className="p-3 bg-amber-100 border border-amber-200 rounded-lg text-amber-800">
+                            <p className="font-bold">No Vehicle Selected</p>
+                            <p className="text-sm">Search for a vehicle or create a new one.</p>
+                            <SearchableSelect
+                                options={vehicles.map(v => ({ id: v.id, label: `${v.registration} - ${v.make} ${v.model}` }))}
+                                value={null}
+                                onChange={(id) => {
+                                    const vehicle = vehicles.find(v => v.id === id);
+                                    if (vehicle) {
+                                        setFoundVehicle(vehicle);
+                                        setVehicleExists(true);
+                                    }
+                                }}
+                                placeholder="Search for a vehicle..."
+                            />
+                             <button onClick={() => setShowAddNewVehicle(true)} className="mt-2 text-sm font-bold text-indigo-600">+ Add New Vehicle</button>
+                        </div>
+                    )}
+
+                    <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                        <p className="font-semibold text-blue-800">Details:</p>
+                        <p><strong>Description:</strong> {parsedJob?.description}</p>
+                        {!isEstimateMode && <p><strong>Scheduled for:</strong> {parsedJob?.scheduledDate}</p>}
+                        
+                        {parsedJob?.servicePackageNames?.length > 0 && (
+                            <div className="mt-2 pt-2 border-t border-blue-100">
+                                <p className="font-semibold">Identified Service Packages:</p>
+                                <ul className="list-disc list-inside text-sm">
+                                    {parsedJob.servicePackageNames.map(name => <li key={name}>{name}</li>)}
+                                </ul>
+                            </div>
+                        )}
+                    </div>
+
+                    <button onClick={handleFinalCreate} disabled={!foundVehicle} className="w-full flex justify-center items-center py-3 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 transition duration-200 disabled:opacity-50">
+                        <Check size={20} className="mr-2" /> Confirm and Create {isEstimateMode ? 'Estimate' : 'Job'}
                     </button>
                 </div>
             )}
@@ -346,16 +374,31 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
                     <div className="p-3 bg-green-100 border border-green-200 rounded-lg text-sm">
                         <p className="font-bold flex items-center gap-2"><Car size={16}/> Vehicle Identified</p>
                         <p><strong>{foundVehicle.make} {foundVehicle.model}</strong> ({foundVehicle.registration})</p>
+                         <button onClick={() => { setFoundVehicle(null); setVehicleExists(null); }} className="text-xs font-semibold text-red-600 mt-1">Change Vehicle</button>
                     </div>
                 ) : (
-                     <div className="p-3 bg-amber-100 border border-amber-200 rounded-lg text-sm">
-                        <p className="font-bold">Vehicle Not Found</p>
-                        <p>Registration <span className="font-mono bg-amber-200 px-1 rounded">{parsedJob.vehicleRegistration}</span> is not in the system. You can still build the estimate and add the vehicle at the end.</p>
+                    <div className="p-3 bg-gray-100 border rounded-lg">
+                        <h4 className="font-semibold text-gray-800 mb-2">1. Find or Add Vehicle</h4>
+                        <SearchableSelect
+                            options={vehicles.map(v => ({ id: v.id, label: `${v.registration} - ${v.make} ${v.model}` }))}
+                            value={foundVehicle?.id || null}
+                            onChange={(id) => {
+                                const vehicle = vehicles.find(v => v.id === id);
+                                if (vehicle) {
+                                    setFoundVehicle(vehicle);
+                                    setVehicleExists(true);
+                                    setShowAddNewVehicle(false);
+                                }
+                            }}
+                            placeholder="Search for a vehicle..."
+                        />
+                        <button onClick={() => setShowAddNewVehicle(true)} className="mt-2 text-sm font-bold text-indigo-600">+ Add New Vehicle</button>
+                         {showAddNewVehicle && <div className="mt-4"><AddNewVehicleForm initialRegistration={parsedJob?.vehicleRegistration} onSave={handleSaveNewVehicleAndCreate} onCancel={() => setShowAddNewVehicle(false)} customers={customers} saveButtonText={"Save & Use Vehicle"} /></div>}
                     </div>
                 )}
                 
                 <div className="p-3 bg-gray-100 border rounded-lg">
-                    <h4 className="font-semibold text-gray-800 mb-2">1. Add Standard Service Packages</h4>
+                    <h4 className="font-semibold text-gray-800 mb-2">2. Add Service Packages</h4>
                     <SearchableSelect
                         options={availablePackages.map(p => ({ id: p.id, label: p.name }))}
                         value={null}
@@ -364,15 +407,7 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
                     />
                 </div>
 
-                <div className="p-3 bg-gray-100 border rounded-lg">
-                    <h4 className="font-semibold text-gray-800 mb-2">2. Generate Detailed Items with AI</h4>
-                    <p className="text-xs text-gray-600 mb-2">Based on your initial request: "{prompt}"</p>
-                    <button onClick={handleAiGenerate} disabled={isGeneratingAiEstimate} className="w-full flex justify-center items-center py-2 bg-purple-600 text-white font-semibold rounded-lg shadow-md hover:bg-purple-700 transition duration-200 disabled:opacity-50">
-                        {isGeneratingAiEstimate ? <Loader2 size={16} className="animate-spin mr-2"/> : <Wand2 size={16} className="mr-2"/>}
-                        {isGeneratingAiEstimate ? 'Generating...' : 'Generate with AI ✨'}
-                    </button>
-                </div>
-                {optionalItems.length > 0 && (
+                 {optionalItems.length > 0 && (
                     <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg animate-fade-in">
                         <h4 className="font-semibold text-indigo-800 mb-2">Suggested Optional Extras</h4>
                         <div className="space-y-1 max-h-32 overflow-y-auto pr-2">
@@ -387,42 +422,36 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
                 )}
             </div>
 
-            <div className="space-y-4">
-                {showAddNewVehicle ? (
-                     <AddNewVehicleForm initialRegistration={parsedJob.vehicleRegistration} onSave={handleSaveNewVehicleAndCreate} onCancel={handleClose} customers={customers} saveButtonText={"Save & Create Estimate"} />
-                ) : (
-                    <div className="p-3 bg-white border rounded-lg">
-                        <h4 className="font-semibold text-gray-800 mb-2">3. Review & Create Estimate</h4>
-                        <div className="space-y-2 max-h-48 overflow-y-auto pr-2">
-                            {lineItems.length === 0 && <p className="text-sm text-gray-500 text-center p-4">No items added yet.</p>}
-                            {lineItems.map(item => (
-                                <div key={item.id} className={`p-2 rounded border text-sm flex justify-between items-center ${item.isPackageComponent ? 'bg-gray-100' : 'bg-white'}`}>
-                                    <div className="truncate pr-2">
-                                        <p className="font-semibold">{item.quantity} x {item.description}</p>
-                                        {!item.isPackageComponent && <p className="text-xs text-gray-500">{formatCurrency(item.unitPrice)} each</p>}
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <span className="font-bold">{item.isPackageComponent ? 'Included' : formatCurrency(item.unitPrice * item.quantity)}</span>
-                                        {!item.isPackageComponent && <button onClick={() => handleRemoveLineItem(item.id)}><Trash2 size={14} className="text-red-500"/></button>}
-                                    </div>
-                                </div>
-                            ))}
+            <div className="p-3 bg-white border rounded-lg space-y-4">
+                <h4 className="font-semibold text-gray-800 mb-2">4. Review & Create Estimate</h4>
+                <div className="space-y-2 max-h-64 overflow-y-auto pr-2">
+                    {lineItems.length === 0 && <p className="text-sm text-gray-500 text-center p-4">No items added yet.</p>}
+                    {lineItems.map(item => (
+                        <div key={item.id} className={`p-2 rounded border text-sm flex justify-between items-center ${item.isPackageComponent ? 'bg-gray-100' : 'bg-white'}`}>
+                            <div className="truncate pr-2">
+                                <p className="font-semibold">{item.quantity} x {item.description}</p>
+                                {!item.isPackageComponent && <p className="text-xs text-gray-500">{formatCurrency(item.unitPrice)} each</p>}
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <span className="font-bold">{item.isPackageComponent ? 'Included' : formatCurrency(item.unitPrice * item.quantity)}</span>
+                                {!item.isPackageComponent && <button onClick={() => handleRemoveLineItem(item.id)}><Trash2 size={14} className="text-red-500"/></button>}
+                            </div>
                         </div>
-                         <div className="mt-4">
-                            <label className="font-semibold text-gray-800 text-sm">Notes</label>
-                            <textarea
-                                value={notes}
-                                onChange={(e) => setNotes(e.target.value)}
-                                rows={4}
-                                className="w-full mt-1 p-2 border border-gray-300 rounded-lg text-sm"
-                                placeholder="Add any notes for the customer or technician..."
-                            />
-                        </div>
-                        <button onClick={handleFinalCreate} disabled={lineItems.length === 0} className="mt-4 w-full flex justify-center items-center py-3 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
-                            <Check size={20} className="mr-2" /> Create Estimate
-                        </button>
-                    </div>
-                )}
+                    ))}
+                </div>
+                 <div className="mt-auto">
+                    <label className="font-semibold text-gray-800 text-sm">Notes</label>
+                    <textarea
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        rows={3}
+                        className="w-full mt-1 p-2 border border-gray-300 rounded-lg text-sm"
+                        placeholder="Add any notes for the customer or technician..."
+                    />
+                </div>
+                <button onClick={handleFinalCreate} disabled={!foundVehicle || lineItems.length === 0} className="w-full flex justify-center items-center py-3 bg-green-600 text-white font-semibold rounded-lg shadow-md hover:bg-green-700 transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed">
+                    <Check size={20} className="mr-2" /> Create Estimate
+                </button>
             </div>
         </div>
     );
@@ -432,14 +461,15 @@ const SmartCreateJobModal: React.FC<SmartCreateJobModalProps> = ({
             return <div className="flex flex-col items-center justify-center p-8"><Loader2 size={32} className="animate-spin text-indigo-600"/><p className="mt-4 font-semibold text-gray-700">Analyzing your request...</p></div>;
         }
 
-        if (!parsedJob) {
-            return renderInitialPrompt();
-        }
-
-        if (isEstimateMode) {
-            return renderEstimateBuilder();
-        } else {
-            return renderJobConfirm();
+        switch (step) {
+            case 'initial':
+                return renderInitialPrompt();
+            case 'build_estimate':
+                return renderEstimateBuilder();
+            case 'confirm_job':
+                return renderJobConfirm();
+            default:
+                return renderInitialPrompt();
         }
     }
 

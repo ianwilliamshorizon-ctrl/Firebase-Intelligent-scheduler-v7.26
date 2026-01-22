@@ -3,6 +3,8 @@ export type ViewType = 'dashboard' | 'dispatch' | 'workflow' | 'jobs' | 'estimat
 
 export type UserRole = 'Admin' | 'Dispatcher' | 'Engineer' | 'Sales' | 'Garage Concierge';
 
+export type AppEnvironment = 'Production' | 'UAT' | 'Development';
+
 export interface User {
     id: string;
     name: string;
@@ -31,6 +33,7 @@ export interface BusinessEntity {
     laborCostRate?: number;
     dailyCapacityHours?: number;
     addressLine1?: string;
+    addressLine2?: string;
     city?: string;
     postcode?: string;
     vatNumber?: string;
@@ -258,6 +261,7 @@ export interface Job {
     scheduledDate: string | null;
     status: JobStatus;
     createdAt: string;
+    createdByUserId?: string;
     segments: JobSegment[];
     keyNumber?: number;
     mileage?: number;
@@ -289,6 +293,7 @@ export interface Invoice {
     status: 'Draft' | 'Sent' | 'Part Paid' | 'Paid' | 'Overdue';
     lineItems: EstimateLineItem[];
     notes?: string;
+    createdByUserId?: string;
 }
 
 export interface PurchaseOrderLineItem {
@@ -314,6 +319,7 @@ export interface PurchaseOrder {
     lineItems: PurchaseOrderLineItem[];
     notes?: string;
     partUpdates?: Part[];
+    createdByUserId?: string;
 }
 
 export interface Engineer {

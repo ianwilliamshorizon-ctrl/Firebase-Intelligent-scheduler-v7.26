@@ -1,5 +1,5 @@
 import React from 'react';
-import { Job, Vehicle, Customer, Estimate, BusinessEntity, Engineer, TaxRate } from '../types';
+import { Job, Vehicle, Customer, Estimate, BusinessEntity, Engineer, TaxRate, User } from '../types';
 import { formatCurrency } from '../utils/formatUtils';
 
 interface PrintableJobCardProps {
@@ -10,9 +10,10 @@ interface PrintableJobCardProps {
     entity?: BusinessEntity;
     engineers: Engineer[];
     taxRates: TaxRate[];
+    users: User[];
 }
 
-const PrintableJobCard: React.FC<PrintableJobCardProps> = ({ job, vehicle, customer, estimates, entity, engineers, taxRates }) => {
+const PrintableJobCard: React.FC<PrintableJobCardProps> = ({ job, vehicle, customer, estimates, entity, engineers, taxRates, users }) => {
     const technicianIds = new Set(job.segments.map(s => s.engineerId).filter(Boolean));
     const technicianNames = Array.from(technicianIds).map(id => engineers.find(e => e.id === id)?.name).filter(Boolean).join(', ');
 
@@ -108,6 +109,27 @@ const PrintableJobCard: React.FC<PrintableJobCardProps> = ({ job, vehicle, custo
                             </ul>
                         ) : null}
                      </div>
+                </section>
+                
+                <section>
+                    <h3 className="font-semibold text-gray-800 p-2 bg-gray-100 border-b">Audit Trail</h3>
+                    <div className="p-2">
+                        {job.auditTrail && job.auditTrail.length > 0 ? (
+                            <ul className="list-disc list-inside space-y-1 text-xs text-gray-600">
+                                {job.auditTrail.map((event, index) => {
+                                    const user = users.find(u => u.id === event.userId);
+                                    return (
+                                        <li key={index}>
+                                            <span className="font-semibold">{event.action}</span> by {user ? user.name : 'Unknown User'} on {new Date(event.timestamp).toLocaleString()}
+                                            {event.details && <span className="italic"> - {event.details}</span>}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        ) : (
+                            <p className="text-center text-gray-500 italic">No audit trail available for this job.</p>
+                        )}
+                    </div>
                 </section>
             </main>
             <footer className="mt-auto pt-4 border-t text-xs text-gray-500">

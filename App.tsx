@@ -1,4 +1,3 @@
-
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import * as T from './types';
 import { useData } from './core/state/DataContext';
@@ -68,7 +67,8 @@ const App = () => {
         users,
         filteredBusinessEntities,
         isAuthenticated, login, logout,
-        backupSchedule, setBackupSchedule
+        backupSchedule, setBackupSchedule,
+        appEnvironment
     } = useApp();
 
     const data = useData();
@@ -203,7 +203,7 @@ const App = () => {
 
     // --- Authentication Guard ---
     if (!isAuthenticated) {
-        return <LoginView users={users} onLogin={login} />;
+        return <LoginView users={users} onLogin={login} environment={appEnvironment} />;
     }
 
     const handleSaveItem = <Type extends { id: string }>(setter: React.Dispatch<React.SetStateAction<Type[]>>, item: Type) => {
@@ -259,12 +259,16 @@ const App = () => {
     };
     
     const handleSavePurchaseOrder = (po: T.PurchaseOrder) => {
-        handleSaveItem(setPurchaseOrders, po);
+        const poToSave = {
+            ...po,
+            createdByUserId: po.createdByUserId || currentUser.id
+        };
+        handleSaveItem(setPurchaseOrders, poToSave);
         if (po.jobId) {
             const job = jobs.find(j => j.id === po.jobId);
             if (job) {
                 const otherJobPOs = purchaseOrders.filter(p => p.jobId === job.id && p.id !== po.id);
-                const allJobPOs = [...otherJobPOs, po];
+                const allJobPOs = [...otherJobPOs, poToSave];
                 let newPartsStatus: T.Job['partsStatus'] = job.partsStatus;
                 if (allJobPOs.length > 0) {
                      if (allJobPOs.every(p => p.status === 'Received')) newPartsStatus = 'Fully Received';
@@ -328,7 +332,7 @@ const App = () => {
                          const vehicle = vehicles.find(v => v.id === existingJob.vehicleId);
                          const newPO: T.PurchaseOrder = {
                              id: newPOId, entityId: existingJob.entityId, supplierId: supplierId === 'no_supplier' ? null : supplierId, vehicleRegistrationRef: vehicle?.registration || 'N/A',
-                             orderDate: formatDate(new Date()), status: 'Draft', jobId: existingJob.id,
+                             orderDate: formatDate(new Date()), status: 'Draft', jobId: existingJob.id, createdByUserId: currentUser.id,
                              lineItems: items.map(item => ({ id: crypto.randomUUID(), partNumber: item.partNumber, description: item.description, quantity: item.quantity, receivedQuantity: 0, unitPrice: item.unitCost || 0, taxCodeId: item.taxCodeId }))
                          };
                          newPOs.push(newPO); newPurchaseOrderIds.push(newPOId); currentPOsForIdGen.push(newPO);
@@ -392,13 +396,13 @@ const App = () => {
                  Object.entries(partsBySupplier).forEach(([supplierId, items]) => {
                      const newPOId = generatePurchaseOrderId(currentPOsForIdGen, entityShortCode);
                      const vehicle = vehicles.find(v => v.id === estimate.vehicleId);
-                     const newPO: T.PurchaseOrder = { id: newPOId, entityId: estimate.entityId, supplierId: supplierId === 'no_supplier' ? null : supplierId, vehicleRegistrationRef: vehicle?.registration || 'N/A', orderDate: formatDate(new Date()), status: 'Draft', jobId: null, lineItems: items.map(item => ({ id: crypto.randomUUID(), partNumber: item.partNumber, description: item.description, quantity: item.quantity, receivedQuantity: 0, unitPrice: item.unitCost || 0, taxCodeId: item.taxCodeId })) };
+                     const newPO: T.PurchaseOrder = { id: newPOId, entityId: estimate.entityId, supplierId: supplierId === 'no_supplier' ? null : supplierId, vehicleRegistrationRef: vehicle?.registration || 'N/A', orderDate: formatDate(new Date()), status: 'Draft', jobId: null, createdByUserId: currentUser.id, lineItems: items.map(item => ({ id: crypto.randomUUID(), partNumber: item.partNumber, description: item.description, quantity: item.quantity, receivedQuantity: 0, unitPrice: item.unitCost || 0, taxCodeId: item.taxCodeId })) };
                      newPOs.push(newPO); newPurchaseOrderIds.push(newPOId); currentPOsForIdGen.push(newPO);
                  });
              }
              const newJobId = generateJobId(jobs, entity?.shortCode || 'UNK');
              newPOs.forEach(po => po.jobId = newJobId);
-             const newJob: T.Job = { id: newJobId, entityId: estimate.entityId, vehicleId: estimate.vehicleId, customerId: estimate.customerId, description: `Work from Est #${estimate.estimateNumber}`, estimatedHours: Math.max(1, totalHours), scheduledDate: scheduledDate, status: 'Unallocated', createdAt: formatDate(new Date()), segments: [], estimateId: estimate.id, notes: notes || estimate.notes, vehicleStatus: 'Awaiting Arrival', partsStatus: newPOs.length > 0 ? 'Awaiting Order' : 'Not Required', purchaseOrderIds: newPurchaseOrderIds.length > 0 ? newPurchaseOrderIds : undefined };
+             const newJob: T.Job = { id: newJobId, entityId: estimate.entityId, vehicleId: estimate.vehicleId, customerId: estimate.customerId, description: `Work from Est #${estimate.estimateNumber}`, estimatedHours: Math.max(1, totalHours), scheduledDate: scheduledDate, status: 'Unallocated', createdAt: formatDate(new Date()), createdByUserId: currentUser.id, segments: [], estimateId: estimate.id, notes: notes || estimate.notes, vehicleStatus: 'Awaiting Arrival', partsStatus: newPOs.length > 0 ? 'Awaiting Order' : 'Not Required', purchaseOrderIds: newPurchaseOrderIds.length > 0 ? newPurchaseOrderIds : undefined };
              newJob.segments = splitJobIntoSegments(newJob);
              handleSaveItem(setJobs, newJob);
              newPOs.forEach(po => handleSaveItem(setPurchaseOrders, po));
@@ -496,7 +500,7 @@ const App = () => {
         }
         const newInvoice: Partial<T.Invoice> = {
             entityId: job.entityId, customerId: job.customerId, vehicleId: job.vehicleId, jobId: job.id,
-            issueDate: formatDate(new Date()), dueDate: formatDate(addDays(new Date(), 30)), status: 'Draft', lineItems: lineItems
+            issueDate: formatDate(new Date()), dueDate: formatDate(addDays(new Date(), 30)), status: 'Draft', lineItems: lineItems, createdByUserId: currentUser.id
         };
         setInvoiceFormModal({ isOpen: true, invoice: newInvoice as T.Invoice });
     };
@@ -542,7 +546,7 @@ const App = () => {
             case 'workflow': return <WorkflowView jobs={jobs} vehicles={vehicles} customers={customers} engineers={engineers} currentUser={currentUser} onGenerateInvoice={handleGenerateInvoice} {...commonProps} />;
             case 'jobs': return <JobsView onEditJob={(id) => { setSelectedJobId(id); setIsEditJobModalOpen(true); }} onSmartCreateClick={() => { setSmartCreateMode('job'); setIsSmartCreateOpen(true); }} />;
             case 'estimates': return <EstimatesView onOpenEstimateModal={(est) => setEstimateFormModal({isOpen: true, estimate: est})} onViewEstimate={(est) => setEstimateViewModal({isOpen: true, estimate: est})} onSmartCreateClick={() => { setSmartCreateMode('estimate'); setIsSmartCreateOpen(true); }} />;
-            case 'invoices': return <InvoicesView onViewInvoice={(inv) => setViewInvoiceModal({isOpen: true, invoice: inv})} onEditInvoice={(inv) => setInvoiceFormModal({isOpen: true, invoice: inv})} onOpenExportModal={(type, items) => setExportModal({isOpen: true, type, items})} onCreateAdhocInvoice={() => setInvoiceFormModal({isOpen: true, invoice: {} as any})} />;
+            case 'invoices': return <InvoicesView onViewInvoice={(inv) => setViewInvoiceModal({isOpen: true, invoice: inv})} onEditInvoice={(inv) => setInvoiceFormModal({isOpen: true, invoice: inv})} onOpenExportModal={(type, items) => setExportModal({isOpen: true, type, items})} onCreateAdhocInvoice={() => setInvoiceFormModal({isOpen: true, invoice: { createdByUserId: currentUser.id } as any})} />;
             case 'purchaseOrders': return <PurchaseOrdersView onOpenPurchaseOrderModal={(po) => setPoModal({isOpen: true, po})} onViewPurchaseOrder={(po) => setViewPoModal({isOpen: true, po})} onDeletePurchaseOrder={(id) => handleDeleteItem(setPurchaseOrders, id)} onExport={() => {}} onOpenBatchAddModal={() => setBatchPoModalOpen(true)} />;
             case 'sales': return <SalesView entity={businessEntities.find(e => e.id === selectedEntityId)!} onManageSaleVehicle={(sv) => setSorContractModal({isOpen: false, saleVehicle: null}) /* Placeholder */ } onAddSaleVehicle={() => {}} onGenerateReport={() => setSalesReportModal(true)} onAddProspect={() => setProspectModal({isOpen: true, prospect: null})} onEditProspect={(p) => setProspectModal({isOpen: true, prospect: p})} onViewCustomer={() => {}} />;
             case 'storage': return <StorageView entity={businessEntities.find(e => e.id === selectedEntityId)!} onSaveBooking={(b) => handleSaveItem(setStorageBookings, b)} onBookOutVehicle={() => {}} onViewInvoice={(id) => { const inv = invoices.find(i => i.id === id); if(inv) setViewInvoiceModal({isOpen: true, invoice: inv}); }} onAddCustomerAndVehicle={(c, v) => { handleSaveItem(data.setCustomers, c); handleSaveItem(data.setVehicles, v); }} onSaveInvoice={(inv) => handleSaveItem(setInvoices, inv)} setConfirmation={setConfirmation} setViewedInvoice={(inv) => setViewInvoiceModal({isOpen: true, invoice: inv})} />;
@@ -669,7 +673,7 @@ const App = () => {
                     rentalBookings={rentalBookings}
                     onOpenRentalBooking={(b) => setRentalBookingModal({isOpen: true, booking: b})}
                     onOpenConditionReport={(b, mode) => setRentalConditionModal({isOpen: true, booking: b, mode})}
-                    onCreateSupplementaryEstimate={(job) => setEstimateFormModal({isOpen: true, estimate: { jobId: job.id, customerId: job.customerId, vehicleId: job.vehicleId, entityId: job.entityId } as any })}
+                    onCreateSupplementaryEstimate={(job) => setEstimateFormModal({isOpen: true, estimate: { jobId: job.id, customerId: job.customerId, vehicleId: job.vehicleId, entityId: job.entityId, createdByUserId: currentUser.id } as any })}
                     onViewEstimate={(est) => setEstimateViewModal({isOpen: true, estimate: est})}
                 />
             )}
@@ -679,8 +683,8 @@ const App = () => {
                     isOpen={isSmartCreateOpen}
                     onClose={() => setIsSmartCreateOpen(false)}
                     creationMode={smartCreateMode}
-                    onJobCreate={(jobData) => { handleSaveItem(setJobs, jobData); setIsSmartCreateOpen(false); }}
-                    onVehicleAndJobCreate={(c, v, j) => { handleSaveItem(data.setCustomers, c); handleSaveItem(data.setVehicles, v); handleSaveItem(setJobs, j); setIsSmartCreateOpen(false); }}
+                    onJobCreate={(jobData) => { handleSaveItem(setJobs, { ...jobData, createdByUserId: currentUser.id }); setIsSmartCreateOpen(false); }}
+                    onVehicleAndJobCreate={(c, v, j) => { handleSaveItem(data.setCustomers, c); handleSaveItem(data.setVehicles, v); handleSaveItem(setJobs, { ...j, createdByUserId: currentUser.id }); setIsSmartCreateOpen(false); }}
                     onEstimateCreate={(estData) => { handleSaveItem(setEstimates, estData); setIsSmartCreateOpen(false); }}
                     onVehicleAndEstimateCreate={(c, v, e) => { handleSaveItem(data.setCustomers, c); handleSaveItem(data.setVehicles, v); handleSaveItem(setEstimates, e); setIsSmartCreateOpen(false); }}
                     vehicles={vehicles}
@@ -694,7 +698,7 @@ const App = () => {
                 <PurchaseOrderFormModal
                     isOpen={poModal.isOpen}
                     onClose={() => setPoModal({isOpen: false, po: null})}
-                    onSave={(po) => handleSavePurchaseOrder(po)}
+                    onSave={(po) => handleSavePurchaseOrder({ ...po, createdByUserId: po.createdByUserId || currentUser.id })}
                     purchaseOrder={poModal.po}
                     suppliers={suppliers}
                     taxRates={taxRates}
@@ -714,7 +718,7 @@ const App = () => {
                     onSave={(poData) => { 
                         // Simplified creation for batch
                         const newId = `BPP944${Date.now()}`; // Just an example ID gen
-                        const newPo: T.PurchaseOrder = { id: newId, ...poData } as T.PurchaseOrder;
+                        const newPo: T.PurchaseOrder = { id: newId, ...poData, createdByUserId: currentUser.id } as T.PurchaseOrder;
                         handleSavePurchaseOrder(newPo);
                     }}
                     jobs={jobs}
@@ -745,17 +749,18 @@ const App = () => {
                     isOpen={invoiceFormModal.isOpen}
                     onClose={() => setInvoiceFormModal({isOpen: false, invoice: null})}
                     onSave={(inv) => {
-                        handleSaveItem(setInvoices, inv);
+                        const finalInvoice = { ...inv, createdByUserId: inv.createdByUserId || currentUser.id };
+                        handleSaveItem(setInvoices, finalInvoice);
                         
                         // Link Invoice to Job
-                        if (inv.jobId) {
-                            setJobs(prev => prev.map(j => j.id === inv.jobId ? { ...j, invoiceId: inv.id, status: 'Invoiced' } : j));
+                        if (finalInvoice.jobId) {
+                            setJobs(prev => prev.map(j => j.id === finalInvoice.jobId ? { ...j, invoiceId: finalInvoice.id, status: 'Invoiced' } : j));
                         }
 
                         // Close form
                         setInvoiceFormModal({isOpen: false, invoice: null});
                         // Open view immediately to allow printing
-                        setViewInvoiceModal({isOpen: true, invoice: inv});
+                        setViewInvoiceModal({isOpen: true, invoice: finalInvoice});
                     }}
                     invoice={invoiceFormModal.invoice}
                     customers={customers}
@@ -987,6 +992,7 @@ const App = () => {
                                      orderDate: formatDate(new Date()),
                                      status: 'Draft',
                                      jobId: job.id,
+                                     createdByUserId: currentUser.id,
                                      lineItems: items.map(item => ({
                                          id: crypto.randomUUID(),
                                          partNumber: item.partNumber,
@@ -1008,7 +1014,8 @@ const App = () => {
                         const jobToSave: T.Job = {
                             ...job,
                             partsStatus: newPOs.length > 0 ? 'Awaiting Order' : 'Not Required',
-                            purchaseOrderIds: newPurchaseOrderIds.length > 0 ? newPurchaseOrderIds : undefined
+                            purchaseOrderIds: newPurchaseOrderIds.length > 0 ? newPurchaseOrderIds : undefined,
+                            createdByUserId: currentUser.id
                         };
 
                         handleSaveItem(setJobs, jobToSave);

@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle } from 'lucide-react';
 import AnimatedCheckmark from './AnimatedCheckmark';
+import parse from 'html-react-parser';
 
 interface ConfirmationModalProps {
     isOpen: boolean;
@@ -42,7 +43,7 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({ isOpen, title, me
                         </h3>
                         <div className="mt-2">
                             <div className="text-sm text-gray-600">
-                                {message}
+                                {typeof message === 'string' ? parse(message) : message}
                             </div>
                         </div>
                     </div>

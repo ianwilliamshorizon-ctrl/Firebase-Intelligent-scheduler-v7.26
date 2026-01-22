@@ -1,14 +1,40 @@
 
 import React, { useState } from 'react';
-import { User } from '../types';
-import { LogIn, ShieldCheck, ChevronRight, Lock } from 'lucide-react';
+import { User, AppEnvironment } from '../types';
+import { useApp } from '../core/state/AppContext';
+import { LogIn, ShieldCheck, ChevronRight, Lock, AlertTriangle, FlaskConical, Server } from 'lucide-react';
 
 interface LoginViewProps {
     users: User[];
     onLogin: (userId: string, password: string) => boolean;
 }
 
+const EnvironmentBanner: React.FC<{ environment: AppEnvironment }> = ({ environment }) => {
+    const getBannerStyle = () => {
+        switch (environment) {
+            case 'UAT':
+                return { icon: <AlertTriangle size={16} />, text: 'UAT Environment', className: 'bg-orange-100 text-orange-800' };
+            case 'Development':
+                return { icon: <FlaskConical size={16} />, text: 'Development', className: 'bg-blue-100 text-blue-800' };
+            case 'Production':
+                return { icon: <Server size={16} />, text: 'Production', className: 'bg-green-100 text-green-800' };
+            default:
+                return { icon: <Server size={16} />, text: 'Production', className: 'bg-gray-100 text-gray-800' };
+        }
+    };
+
+    const { icon, text, className } = getBannerStyle();
+
+    return (
+        <div className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold ${className}`}>
+            {icon}
+            <span className="ml-2">{text}</span>
+        </div>
+    );
+};
+
 const LoginView: React.FC<LoginViewProps> = ({ users, onLogin }) => {
+    const { appEnvironment } = useApp();
     const [selectedUserId, setSelectedUserId] = useState(users[0]?.id || '');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -39,9 +65,12 @@ const LoginView: React.FC<LoginViewProps> = ({ users, onLogin }) => {
                 </div>
                 
                 <div className="p-8">
-                    <div className="mb-6">
-                        <h2 className="text-xl font-bold text-gray-800">Welcome Back</h2>
-                        <p className="text-gray-500 text-sm">Please log in to continue</p>
+                    <div className="mb-6 flex justify-between items-center">
+                        <div>
+                            <h2 className="text-xl font-bold text-gray-800">Welcome Back</h2>
+                            <p className="text-gray-500 text-sm">Please log in to continue</p>
+                        </div>
+                        <EnvironmentBanner environment={appEnvironment} />
                     </div>
 
                     <form onSubmit={handleSubmit} className="space-y-6">

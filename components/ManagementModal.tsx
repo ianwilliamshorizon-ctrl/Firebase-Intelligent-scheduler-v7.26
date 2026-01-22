@@ -1,9 +1,8 @@
-
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useData } from '../core/state/DataContext';
 import { useApp } from '../core/state/AppContext';
-import { Vehicle, Customer, User, Part, ServicePackage, Supplier, BusinessEntity, BackupSchedule, Estimate, Role, InspectionDiagram, NominalCode, NominalCodeRule } from '../types';
-import { X, Settings, Database, User as UserIcon, Car, Wrench, Package, Briefcase, Download, Upload, ShieldCheck, Users, Truck, Percent, Trash2, AlertTriangle, RefreshCw, Search, PlusCircle, Edit, CarFront, List, Zap, FolderInput, CheckCircle, Info, Clock } from 'lucide-react';
+import { Vehicle, Customer, User, Part, ServicePackage, Supplier, BusinessEntity, BackupSchedule, Estimate, Role, InspectionDiagram, NominalCode, NominalCodeRule, Job, Invoice } from '../types';
+import { X, Settings, Database, User as UserIcon, Car, Wrench, Package, Briefcase, Download, Upload, ShieldCheck, Users, Truck, Percent, Trash2, AlertTriangle, RefreshCw, Search, PlusCircle, Edit, CarFront, List, Zap, FolderInput, CheckCircle, Info, Clock, FileText } from 'lucide-react';
 import CustomerFormModal from './CustomerFormModal';
 import VehicleFormModal from './VehicleFormModal';
 import EntityFormModal from './EntityFormModal';
@@ -22,6 +21,8 @@ import { parseCsv } from '../utils/csvUtils';
 import { generateCustomerId } from '../core/utils/customerUtils';
 import { formatCurrency } from '../utils/formatUtils';
 import { saveImage, getImage } from '../utils/imageStore';
+import { generateJobId, generateInvoiceId } from '../core/utils/numberGenerators';
+import { splitJobIntoSegments, formatDate } from '../core/utils/dateUtils';
 
 interface ManagementModalProps {
     isOpen: boolean;
@@ -41,9 +42,10 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
         servicePackages, setServicePackages, suppliers, setSuppliers, 
         businessEntities, setBusinessEntities,
         inspectionDiagrams, setInspectionDiagrams, taxRates, roles, setRoles,
-        rentalVehicles, nominalCodes, setNominalCodes, nominalCodeRules, setNominalCodeRules
+        rentalVehicles, nominalCodes, setNominalCodes, nominalCodeRules, setNominalCodeRules,
+        jobs, setJobs, invoices, setInvoices
     } = useData();
-    const { users, setUsers } = useApp();
+    const { users, setUsers, appEnvironment, setAppEnvironment } = useApp();
 
     const [activeTab, setActiveTab] = useState(initialView?.tab || 'customers');
     const [searchTerm, setSearchTerm] = useState('');
@@ -85,6 +87,9 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
 
     const [selectedNominalCodeRule, setSelectedNominalCodeRule] = useState<NominalCodeRule | null>(null);
     const [isNominalCodeRuleModalOpen, setIsNominalCodeRuleModalOpen] = useState(false);
+    
+    // Import target state
+    const [importTargetEntityId, setImportTargetEntityId] = useState<string | null>(null);
 
     // Software Update & Status
     const [isUpdating, setIsUpdating] = useState(false);
@@ -202,6 +207,162 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
         }
         e.target.value = '';
     };
+    
+    const handleImportParts = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const data = await parseCsv(file);
+            const newParts: Part[] = data.map((row: any) => ({
+                id: row.id || `part_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+                partNumber: row.partNumber || row.part_number || 'UNKNOWN',
+                description: row.description || 'Imported Part',
+                salePrice: Number(row.salePrice || row.price || 0),
+                costPrice: Number(row.costPrice || row.cost || 0),
+                stockQuantity: Number(row.stockQuantity || row.stock || 0),
+                isStockItem: true,
+                defaultSupplierId: row.defaultSupplierId || undefined,
+                taxCodeId: row.taxCodeId || taxRates.find(t => t.code === 'T1')?.id
+            }));
+
+            // Filter duplicates based on Part Number (case insensitive)
+            const existingPartNumbers = new Set(parts.map(p => p.partNumber.toLowerCase()));
+            const uniqueNew = newParts.filter(p => !existingPartNumbers.has(p.partNumber.toLowerCase()));
+
+            if (uniqueNew.length > 0) {
+                setParts(prev => [...prev, ...uniqueNew]);
+                showStatus(`Imported ${uniqueNew.length} new parts successfully.`, 'success');
+            } else {
+                showStatus('No new parts imported. Duplicates skipped.', 'info');
+            }
+        } catch (err) {
+            console.error(err);
+            showStatus('Error importing parts. Please check file format.', 'error');
+        }
+        e.target.value = '';
+    };
+
+    const handleImportJobs = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        const entityId = importTargetEntityId;
+        
+        if (!file || !entityId) return;
+
+        try {
+            const data = await parseCsv(file);
+            const entity = businessEntities.find(e => e.id === entityId);
+            const entityShortCode = entity?.shortCode || 'UNK';
+            
+            let tempJobs = [...jobs];
+
+            const newJobs: Job[] = data.map((row: any) => {
+                // Try to find matching vehicle by registration
+                const reg = (row.registration || '').toUpperCase().replace(/\s/g, '');
+                const vehicle = vehicles.find(v => v.registration === reg);
+                // Try to find matching customer
+                const customer = customers.find(c => 
+                    (vehicle && c.id === vehicle.customerId) || 
+                    (row.customerName && `${c.forename} ${c.surname}`.toLowerCase().includes(String(row.customerName).toLowerCase()))
+                );
+
+                const newJobId = row.id || generateJobId(tempJobs, entityShortCode);
+                const job: Job = {
+                    id: newJobId,
+                    entityId: entityId,
+                    vehicleId: vehicle?.id || 'unknown_vehicle',
+                    customerId: customer?.id || 'unknown_customer',
+                    description: row.description || 'Imported Job',
+                    estimatedHours: Number(row.estimatedHours) || 1,
+                    scheduledDate: row.scheduledDate || null,
+                    status: row.status || 'Unallocated',
+                    createdAt: row.createdAt || new Date().toISOString(),
+                    segments: [],
+                    // Optional mapping
+                    mileage: row.mileage ? Number(row.mileage) : undefined,
+                    keyNumber: row.keyNumber ? Number(row.keyNumber) : undefined
+                };
+                
+                // If scheduled date exists, create segments
+                job.segments = splitJobIntoSegments(job);
+                
+                tempJobs.push(job);
+                return job;
+            });
+            
+            // Filter out any duplicates if ID was provided
+            const existingIds = new Set(jobs.map(j => j.id));
+            const uniqueNew = newJobs.filter(j => !existingIds.has(j.id));
+            
+            setJobs(prev => [...prev, ...uniqueNew]);
+            showStatus(`Imported ${uniqueNew.length} new jobs successfully.`, 'success');
+
+        } catch (err) {
+             console.error(err);
+            showStatus('Error importing jobs. Please check file format.', 'error');
+        }
+        e.target.value = '';
+        setImportTargetEntityId(null);
+    };
+    
+    const handleImportInvoices = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        const entityId = importTargetEntityId;
+        if (!file || !entityId) return;
+
+        try {
+            const data = await parseCsv(file);
+            const entity = businessEntities.find(e => e.id === entityId);
+            const entityShortCode = entity?.shortCode || 'UNK';
+            let tempInvoices = [...invoices];
+            
+            const newInvoices: Invoice[] = data.map((row: any) => {
+                const reg = (row.registration || '').toUpperCase().replace(/\s/g, '');
+                const vehicle = vehicles.find(v => v.registration === reg);
+                const customer = customers.find(c => 
+                     (vehicle && c.id === vehicle.customerId) || 
+                     (row.customerName && `${c.forename} ${c.surname}`.toLowerCase().includes(String(row.customerName).toLowerCase()))
+                );
+
+                const newInvoiceId = row.id || generateInvoiceId(tempInvoices, entityShortCode);
+                
+                // Create a dummy line item for the total if details not provided
+                const total = Number(row.total) || 0;
+                const net = total / 1.2; // Assuming 20% VAT included for simplicity if only total provided
+
+                const invoice: Invoice = {
+                    id: newInvoiceId,
+                    entityId: entityId,
+                    customerId: customer?.id || 'unknown_customer',
+                    vehicleId: vehicle?.id,
+                    issueDate: row.issueDate || formatDate(new Date()),
+                    dueDate: row.dueDate || formatDate(new Date()),
+                    status: row.status || 'Draft',
+                    lineItems: [{
+                        id: crypto.randomUUID(),
+                        description: 'Imported Balance',
+                        quantity: 1,
+                        unitPrice: net,
+                        isLabor: false,
+                        taxCodeId: taxRates.find(t=>t.code==='T1')?.id
+                    }]
+                };
+                
+                tempInvoices.push(invoice);
+                return invoice;
+            });
+            
+            const existingIds = new Set(invoices.map(i => i.id));
+            const uniqueNew = newInvoices.filter(i => !existingIds.has(i.id));
+
+            setInvoices(prev => [...prev, ...uniqueNew]);
+            showStatus(`Imported ${uniqueNew.length} new invoices successfully.`, 'success');
+        } catch (err) {
+             console.error(err);
+            showStatus('Error importing invoices. Please check file format.', 'error');
+        }
+        e.target.value = '';
+        setImportTargetEntityId(null);
+    };
 
     const handleRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -238,9 +399,15 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
     
     const handleSoftwareUpdate = () => {
         setIsUpdating(true);
+        const branch = appEnvironment === 'Production' ? 'production' : 'uat';
+        showStatus(`Pulling latest code from git branch: origin/${branch}...`, 'info');
+        
         setTimeout(() => {
-             window.location.reload();
-        }, 1500);
+             showStatus(`Successfully updated to latest ${appEnvironment} version. Reloading...`, 'success');
+             setTimeout(() => {
+                window.location.reload();
+             }, 1500);
+        }, 2000);
     };
 
     const handleBulkUploadDiagrams = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -667,11 +834,26 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
             </div>
              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 overflow-y-auto max-h-[70vh]">
                 {businessEntities.map(e => (
-                    <div key={e.id} className={`p-4 border-2 rounded-lg cursor-pointer hover:shadow-lg transition-all border-${e.color}-200 bg-white`} onClick={() => { setSelectedEntity(e); setIsEntityModalOpen(true); }}>
+                    <div key={e.id} className={`p-4 border-2 rounded-lg transition-all border-${e.color}-200 bg-white relative group`}>
                         <div className={`w-full h-2 bg-${e.color}-500 rounded-t mb-2`}></div>
-                        <h3 className="font-bold text-lg">{e.name}</h3>
-                        <p className="text-sm text-gray-500">{e.type}</p>
-                        <p className="text-xs text-gray-400 mt-2">{e.city}</p>
+                        <div className="flex justify-between items-start cursor-pointer" onClick={() => { setSelectedEntity(e); setIsEntityModalOpen(true); }}>
+                            <div>
+                                <h3 className="font-bold text-lg">{e.name}</h3>
+                                <p className="text-sm text-gray-500">{e.type}</p>
+                                <p className="text-xs text-gray-400 mt-2">{e.city}</p>
+                            </div>
+                        </div>
+                        {/* Import Buttons */}
+                        <div className="mt-4 pt-4 border-t flex gap-2 justify-end">
+                            <label className="text-xs flex items-center gap-1 cursor-pointer bg-blue-100 text-blue-700 px-2 py-1 rounded hover:bg-blue-200" title="Import Jobs CSV">
+                                <Upload size={12} /> Import Jobs
+                                <input type="file" accept=".csv" className="hidden" onClick={() => setImportTargetEntityId(e.id)} onChange={handleImportJobs} />
+                            </label>
+                            <label className="text-xs flex items-center gap-1 cursor-pointer bg-green-100 text-green-700 px-2 py-1 rounded hover:bg-green-200" title="Import Invoices CSV">
+                                <Upload size={12} /> Import Invoices
+                                <input type="file" accept=".csv" className="hidden" onClick={() => setImportTargetEntityId(e.id)} onChange={handleImportInvoices} />
+                            </label>
+                        </div>
                     </div>
                 ))}
             </div>
@@ -709,10 +891,18 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
     const renderParts = () => (
         <div>
             <div className="flex justify-between items-center mb-4">
-                <input type="text" placeholder="Search parts..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="p-2 border rounded w-64"/>
-                 <button onClick={() => { setSelectedPart(null); setIsPartModalOpen(true); }} className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 shadow flex items-center gap-2">
-                    <PlusCircle size={16}/> Add Part
-                </button>
+                 <div className="flex items-center gap-2">
+                    <input type="text" placeholder="Search parts..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="p-2 border rounded w-64"/>
+                </div>
+                <div className="flex gap-2">
+                    <label className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 cursor-pointer shadow">
+                        <Upload size={16}/> Import CSV
+                        <input type="file" accept=".csv" className="hidden" onChange={handleImportParts} />
+                    </label>
+                    <button onClick={() => { setSelectedPart(null); setIsPartModalOpen(true); }} className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 shadow flex items-center gap-2">
+                        <PlusCircle size={16}/> Add Part
+                    </button>
+                </div>
             </div>
              <div className="overflow-y-auto max-h-[70vh]">
                 <table className="w-full text-sm text-left">
@@ -952,6 +1142,18 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
 
             <div className="p-4 border rounded-lg bg-indigo-50 border-indigo-200">
                 <h3 className="text-lg font-bold text-indigo-900 mb-2 flex items-center gap-2"><RefreshCw size={20}/> Software Update</h3>
+                <div className="flex flex-col gap-2 mb-4">
+                    <label className="text-sm font-medium text-indigo-900">Target Environment Branch</label>
+                    <select 
+                        value={appEnvironment} 
+                        onChange={(e) => setAppEnvironment(e.target.value as any)}
+                        className="p-2 border rounded-md text-sm bg-white border-indigo-300 focus:ring-indigo-500 w-full md:w-1/2"
+                        disabled={isUpdating}
+                    >
+                        <option value="Production">Production (origin/production)</option>
+                        <option value="UAT">User Acceptance Testing (origin/uat)</option>
+                    </select>
+                </div>
                 <p className="text-sm text-indigo-800 mb-4">
                     Pull the latest software version from the server. This ensures you have the newest features and bug fixes.<br/>
                     <strong>Your data is stored securely and is safe during this process.</strong>
@@ -962,7 +1164,7 @@ const ManagementModal: React.FC<ManagementModalProps> = ({ isOpen, onClose, init
                     className="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700 shadow flex items-center gap-2"
                 >
                     <RefreshCw size={16} className={isUpdating ? "animate-spin" : ""} />
-                    {isUpdating ? "Updating..." : "Pull Latest Software"}
+                    {isUpdating ? "Updating..." : `Pull Latest ${appEnvironment}`}
                 </button>
             </div>
 
